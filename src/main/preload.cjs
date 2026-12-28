@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('api', {
   load: (force) => call('load', { force }),
   settings: (change) => call('settings', change),
   watch: () => call('watch'),
+  addon: () => call('addon'),
+  install: (choose) => call('install', { choose }),
   item: (id) => call('item', id),
   hourly: (id) => call('hourly', id),
 });
