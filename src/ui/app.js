@@ -189,7 +189,7 @@ function showItem(id) {
   openItem = id;
   render();
   scrollTo(0, 0);
-  $('view').focus();
+  $('view').focus({ preventScroll: true });
 }
 
 function verdict(item) {
