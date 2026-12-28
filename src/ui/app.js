@@ -3,13 +3,12 @@ import { priceChart } from './chart.js';
 import { formatMoney as money } from '../core/money.js';
 
 const $ = (id) => document.getElementById(id);
-const TABS = { crafts: 'Crafts', materials: 'Materials', watch: 'Watchlist', patches: 'Patch notes' };
+const TABS = { crafts: 'Crafts', materials: 'Materials', watch: 'Watchlist', patches: 'Patch notes', addon: 'In-game addon' };
 const ADVICE = {
-  both: 'Buy, craft and sell now', buy: 'Buy materials now', sell: 'Sell now', wait: 'Wait to sell',
-  none: 'No strong signal', loss: 'Not profitable', unknown: 'Missing a price',
+  both: 'Buy, craft and sell now', buy: 'Buy materials now', sell: 'Sell any you have now', wait: 'Wait for a better price',
+  loss: 'Not worth crafting', unknown: 'Too little history',
 };
 const STATE = { low: 'Low', normal: 'Normal', high: 'High', unknown: 'Too little history' };
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const HOUR = 3600_000;
 const PAGE = 100;
 
@@ -18,7 +17,7 @@ let data = null;
 let tab = 'crafts';
 let openItem = null;
 let loadCount = 0;
-const filter = { profession: '', minSold: 5, profitable: true, text: '', state: '' };
+const filter = { profession: '', minSold: 5, profitable: true, state: '', knownBy: null };
 const sort = { crafts: ['profit', -1], materials: ['soldPerDay', -1], watch: ['name', 1] };
 
 const signed = (v) => el('span', { class: v > 0 ? 'up' : v < 0 ? 'down' : null }, money(v));
@@ -37,6 +36,7 @@ async function load(force = false) {
     const next = await window.api.load(force);
     if (mine !== loadCount || !next) return;
     data = next;
+    showKnownFirst();
     showProblems(data.problems);
     await render();
   } catch (err) {
@@ -50,6 +50,11 @@ async function load(force = false) {
       showAge();
     }
   }
+}
+
+// Once the addon has reported some recipes, those are what the person wants to see first.
+function showKnownFirst() {
+  if (filter.knownBy === null && data.addon.characters.length) filter.knownBy = 'any';
 }
 
 function showProblems(list) {
@@ -73,7 +78,7 @@ async function render() {
   }, name)));
   if (!data) return;
   if (openItem != null) return renderItem(openItem);
-  $('view').replaceChildren(...{ crafts, materials, watch, patches }[tab]());
+  $('view').replaceChildren(...{ crafts, materials, watch, patches, addon }[tab]());
 }
 
 function check(label, key, onchange) {
@@ -92,24 +97,44 @@ function crafts() {
     ['name', 'Craft', (c) => itemLink(c.productId, c.name)],
     ['advice', 'What to do', (c) => ADVICE[c.advice], 'text'],
     ['cost', 'Materials now', (c) => money(c.cost)],
-    ['revenue', 'You receive', (c) => money(c.revenue)],
+    ['buyAt', 'Buy at', (c) => money(c.buyAt)],
+    ['price', 'Sells for', (c) => money(c.price)],
+    ['sellAt', 'Sell at', (c) => money(c.sellAt)],
     ['profit', 'Profit now', (c) => signed(c.profit)],
-    ['usualProfit', 'Usual profit', (c) => signed(c.usualProfit)],
+    ['targetProfit', 'At targets', (c) => signed(c.targetProfit)],
     ['soldPerDay', 'Sold per day', (c) => perDay(c.soldPerDay)],
   ];
+  const { characters } = data.addon;
+  let known;
+  const pickKnown = () => {
+    const who = characters.filter((c) => filter.knownBy === 'any' || c.id === filter.knownBy);
+    known = filter.knownBy && who.length ? new Set(who.flatMap((c) => c.recipes)) : null;
+  };
+  pickKnown();
   const update = () => fill(holder, 'crafts', columns, data.crafts.filter((c) => (c.soldPerDay ?? 0) >= filter.minSold
-    && (!filter.profession || c.profession === filter.profession) && (!filter.profitable || c.profit > 0)),
+    && (!known || known.has(c.spell))
+    && (!filter.profession || c.profession === filter.profession)
+    && (!filter.profitable || c.profit > 0 || c.targetProfit > 0)),
   'No crafts match. Try lowering the sales figure or including crafts that lose money.');
   update();
   return [
     el('h1', {}, 'What to craft'),
-    el('p', { class: 'soft' }, `Profit for one craft after the ${Math.round(data.cut * 100)}% auction house cut. Deposits and crafting cooldowns aren’t included.`),
+    el('p', { class: 'soft' }, `Profit for one craft after the ${Math.round(data.cut * 100)}% auction house cut. Deposits and crafting cooldowns aren’t included. ${targetsText()}`),
     el('div', { class: 'filters' },
+      characters.length > 0 && el('select', { 'aria-label': 'Known by', onchange: (e) => { filter.knownBy = e.target.value; pickKnown(); update(); } },
+        [['any', 'Recipes my characters know'], ...characters.map((c) => [c.id, `Recipes ${c.name} knows`]), ['', 'All recipes']]
+          .map(([v, t]) => el('option', { value: v, selected: v === (filter.knownBy ?? '') }, t))),
       el('select', { 'aria-label': 'Profession', onchange: (e) => { filter.profession = e.target.value; update(); } },
         el('option', { value: '' }, 'All professions'), names.map(([key, name]) => el('option', { value: key, selected: key === filter.profession }, name))),
-      minSold(update), check('Profitable only', 'profitable', update)),
+      minSold(update), check('Worth crafting only', 'profitable', update)),
     holder,
   ];
+}
+
+function targetsText() {
+  const { buy, sell } = data.targets;
+  if (buy.cases < 100 || sell.cases < 100) return '';
+  return `Buy and sell targets are prices seen on about a quarter of recent days. So far in this auction house, items reached their sell target within a week ${Math.round(sell.reached * 100)}% of the time, and materials reached their buy target ${Math.round(buy.reached * 100)}% of the time.`;
 }
 
 const priceColumns = [
@@ -117,6 +142,7 @@ const priceColumns = [
   ['state', 'Price is', (i) => STATE[i.state], 'text'],
   ['price', 'Now', (i) => money(i.price)],
   ['usual', 'Usual', (i) => money(i.usual)],
+  ['buyAt', 'Buy at or below', (i) => money(i.buyAt)],
   ['change', 'Against usual', (i) => percent(i.usual ? i.price / i.usual - 1 : null)],
   ['listed', 'Listed', (i) => i.listed.toLocaleString()],
   ['soldPerDay', 'Sold per day', (i) => perDay(i.soldPerDay)],
@@ -157,6 +183,46 @@ function patches() {
         el('ul', {}, p.notes.map((n) => el('li', {}, n.text))),
         moved.length > 0 && el('div', { class: 'moves' }, moved.map((i) => el('span', {}, itemLink(i.id, i.name), ` ${percent(i.change)}`))));
     }),
+  ];
+}
+
+function addon() {
+  const { gameDir, installed, characters } = data.addon;
+  const note = el('p', { role: 'status' });
+  const install = async (choose) => {
+    note.textContent = 'Installing…';
+    try {
+      const status = await window.api.install(choose);
+      if (!status) { note.textContent = ''; return; }
+      data.addon = status;
+      showKnownFirst();
+      showProblems(status.problems);
+      render();
+    } catch (err) { note.textContent = `Couldn't install the addon: ${err.message}.`; }
+  };
+  return [
+    el('h1', {}, 'In-game addon'),
+    el('p', { class: 'soft' }, 'Shows the recipes your characters know in the game, with when to buy the materials and when to sell the result.'),
+    el('section', { class: 'panel' },
+      el('h2', {}, installed ? 'Installed' : 'Not installed yet'),
+      installed && el('p', {}, `In ${gameDir}. This app updates its prices whenever it refreshes.`),
+      el('div', { class: 'filters' },
+        el('button', { type: 'button', onclick: () => install(false) }, installed ? 'Install again' : 'Install addon'),
+        el('button', { type: 'button', onclick: () => install(true) }, 'Choose game folder')),
+      note),
+    el('section', { class: 'panel' },
+      el('h2', {}, 'How to use it'),
+      el('ol', {}, [
+        'After installing, restart the game if it is open.',
+        'On each character, open every profession window once. That is how the addon learns your recipes.',
+        'Type /wah in the game to see when to buy and when to sell.',
+        'Type /reload to load newer prices, and to send your recipes to this app.',
+      ].map((t) => el('li', {}, t)))),
+    el('section', { class: 'panel' },
+      el('h2', {}, 'Characters'),
+      characters.length
+        ? el('ul', {}, characters.map((c) => el('li', {}, `${c.name}: ${c.recipes.length} recipes`)))
+        : el('p', { class: 'soft' }, 'None yet. They appear here after you open a profession window in the game and type /reload.')),
   ];
 }
 
@@ -220,7 +286,7 @@ async function renderItem(id) {
     return;
   }
   const watched = settings.watch.includes(id);
-  const tiles = [['Price now', money(item.price)], ['Lowest listing', money(item.lowest)], ['Usual price', money(item.usual)], ['Listed', item.listed.toLocaleString()], ['Sold per day', perDay(item.soldPerDay)]];
+  const tiles = [['Price now', money(item.price)], ['Lowest listing', money(item.lowest)], ['Usual price', money(item.usual)], ['Buy at or below', money(item.buyAt)], ['Sell at or above', money(item.sellAt)], ['Listed', item.listed.toLocaleString()], ['Sold per day', perDay(item.soldPerDay)]];
   $('view').replaceChildren(
     el('div', { class: 'head' },
       el('button', { type: 'button', onclick: () => { openItem = null; render(); } }, `Back to ${TABS[tab].toLowerCase()}`),
@@ -229,7 +295,7 @@ async function renderItem(id) {
     el('section', { class: 'panel' }, verdict(item),
       el('dl', { class: 'tiles' }, tiles.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v))))),
     chartPanel(item),
-    ...weekdayPanel(item), ...patchPanel(item), ...recipePanels(item), ...usedInPanel(item),
+    ...patchPanel(item), ...recipePanels(item), ...usedInPanel(item),
   );
 }
 
@@ -267,17 +333,6 @@ function chartPanel(item) {
   return el('section', { class: 'panel' }, el('div', { class: 'charthead' }, el('h2', {}, 'Price per unit'), bar), body);
 }
 
-function weekdayPanel(item) {
-  if (!item.weekdays) return [];
-  const order = item.weekdays.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0]);
-  const [[low, lowDay], [high, highDay]] = [order[0], order.at(-1)];
-  const text = high - low < 0.05
-    ? 'Prices are about the same on every day of the week.'
-    : `Usually cheapest on ${DAYS[lowDay]} (${percent(low)} against the days around it) and dearest on ${DAYS[highDay]} (${percent(high)}).`;
-  return [el('section', { class: 'panel' }, el('h2', {}, 'Day of the week'), el('p', {}, text),
-    el('p', { class: 'soft' }, 'Based on a few weeks of prices, with days counted in UTC, so expect exceptions.'))];
-}
-
 function patchPanel(item) {
   if (!item.patches.length) return [];
   return [el('section', { class: 'panel' }, el('h2', {}, 'Patches that affected this item'),
@@ -293,12 +348,13 @@ function recipePanels(item) {
       el('h2', {}, `Crafting it (${data.professions[c.profession]} ${c.skill ?? ''}`.trim() + `${c.makes > 1 ? `, makes ${c.makes}` : ''})`),
       c.profit == null
         ? el('p', {}, 'At least one material has no price here, so the cost is unknown.')
-        : el('p', {}, el('strong', {}, ADVICE[c.advice]), `. Materials cost ${money(c.cost)} and you receive ${money(c.revenue)}: `, signed(c.profit), ` ${c.profit >= 0 ? 'profit' : 'loss'}, against a usual `, signed(c.usualProfit), '.')),
+        : el('p', {}, el('strong', {}, ADVICE[c.advice]), `. Materials cost ${money(c.cost)} and you receive ${money(c.revenue)}: `, signed(c.profit), ` ${c.profit >= 0 ? 'profit' : 'loss'}.`,
+          c.targetProfit != null && [` Buy all materials for ${money(c.buyAt)} or less and sell at ${money(c.sellAt)} or more each to make `, signed(c.targetProfit), '.'])),
     el('table', {},
-      el('thead', {}, el('tr', {}, ['Material', 'Needed', 'Each', 'Total', 'Usual each', 'Price is'].map((t) => el('th', { scope: 'col' }, t)))),
+      el('thead', {}, el('tr', {}, ['Material', 'Needed', 'Each', 'Total', 'Buy at or below', 'Price is'].map((t) => el('th', { scope: 'col' }, t)))),
       el('tbody', {}, c.materials.map((m) => el('tr', {},
         el('td', {}, m.name ? itemLink(m.id, m.name) : `Item ${m.id}, not listed`), el('td', {}, String(m.count)), el('td', {}, money(m.price)),
-        el('td', {}, money(m.price == null ? null : m.price * m.count)), el('td', {}, money(m.usual)), el('td', {}, STATE[m.state])))))));
+        el('td', {}, money(m.price == null ? null : m.price * m.count)), el('td', {}, money(m.buyAt)), el('td', {}, STATE[m.state])))))));
 }
 
 function usedInPanel(item) {
@@ -353,3 +409,12 @@ await render();
 await load();
 setInterval(showAge, 60_000);
 setInterval(() => load(), HOUR);
+// Coming back from the game is when new recipes may have been saved.
+window.addEventListener('focus', async () => {
+  if (!data) return;
+  const before = JSON.stringify(data.addon.characters);
+  data.addon = await window.api.addon();
+  if (JSON.stringify(data.addon.characters) === before || openItem != null) return;
+  showKnownFirst();
+  render();
+});

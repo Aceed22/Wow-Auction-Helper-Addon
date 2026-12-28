@@ -1,7 +1,8 @@
-import { app, BrowserWindow, ipcMain, net, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadHourly, loadMarket, RULESETS } from './feed.js';
+import { findGame, guessGame, installAddon, isInstalled, readCharacters, writePrices } from './addon.js';
 import { cleanSettings, readSettings, writeSettings } from './settings.js';
 import { itemView, overview, watchView } from '../core/views.js';
 
@@ -9,6 +10,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = app.getPath('userData');
 const cacheDir = path.join(dataDir, 'prices');
 const fetch = (url, options) => net.fetch(url, options);
+
+const REGIONS = { us: 'Americas', eu: 'Europe' };
+const FACTIONS = { alliance: 'Alliance', horde: 'Horde', neutral: 'Blackwater' };
 
 let settings;
 let market = null;
@@ -20,7 +24,48 @@ async function load({ force = false } = {}) {
   // A slower load for a house the person has since switched away from is dropped.
   if (wanted.region !== settings.region || wanted.set !== settings.set || wanted.faction !== settings.faction) return null;
   market = result.market;
-  return { ...overview(market, wanted.faction), problems: result.problems, watch: watchView(market, settings.watch) };
+  const view = overview(market, wanted.faction);
+  const addon = await syncAddon(view, wanted);
+  return { ...view, problems: [...result.problems, ...addon.problems], watch: watchView(market, settings.watch), addon };
+}
+
+/** Gives the installed addon the latest prices and reads which recipes each character knows. */
+async function syncAddon(view, house) {
+  const { gameDir } = settings;
+  const status = { gameDir, installed: false, characters: [], problems: [] };
+  if (!gameDir) return status;
+  try {
+    status.installed = await isInstalled(gameDir);
+    if (!status.installed) return status;
+    if (view) {
+      await installAddon(gameDir); // keeps the addon in step with this version of the app
+      await writePrices(gameDir, {
+        crafts: view.crafts, ts: view.ts, cut: view.cut, faction: house.faction,
+        house: `${REGIONS[house.region]} ${RULESETS[house.set]} ${FACTIONS[house.faction]}`,
+      });
+    }
+  } catch (err) {
+    status.problems.push(`Couldn't update the in-game addon (${err.message}).`);
+  }
+  try { status.characters = await readCharacters(gameDir); }
+  catch (err) { status.problems.push(`Couldn't read your characters' recipes (${err.message}).`); }
+  return status;
+}
+
+/** Installs the addon, asking for the game folder when it isn't where it usually is. */
+async function install({ choose = false } = {}) {
+  let gameDir = choose ? null : settings.gameDir ?? await guessGame();
+  if (gameDir) gameDir = await findGame(gameDir);
+  if (!gameDir) {
+    const picked = await dialog.showOpenDialog(win, { title: 'Choose your World of Warcraft folder', properties: ['openDirectory'] });
+    if (picked.canceled) return null;
+    gameDir = await findGame(picked.filePaths[0]);
+    if (!gameDir) throw new Error('that folder doesn’t contain WoW: Forever. Choose the World of Warcraft folder that has _forever_ inside it');
+  }
+  await installAddon(gameDir);
+  settings = cleanSettings({ gameDir }, settings);
+  await writeSettings(dataDir, settings);
+  return syncAddon(market && overview(market, settings.faction), settings);
 }
 
 function handle(channel, fn) {
@@ -39,6 +84,8 @@ handle('settings', async (change) => {
 });
 handle('watch', () => (market ? watchView(market, settings.watch) : []));
 handle('item', (id) => (market ? itemView(market, id, settings.faction) : null));
+handle('addon', () => syncAddon(null, settings));
+handle('install', install);
 handle('hourly', (id) => loadHourly(settings, Number(id), fetch));
 
 function createWindow() {

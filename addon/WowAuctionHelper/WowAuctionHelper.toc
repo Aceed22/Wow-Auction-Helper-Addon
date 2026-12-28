@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: WoW Auction Helper
+## Notes: When to buy materials for the recipes you know, and when to sell what you craft. Data by Umbral Market, umbralmarket.com/forever
+## Author: Aceed22
+## Version: 0.2.0
+## SavedVariables: WowAuctionHelperDB
+## AddonCompartmentFunc: WowAuctionHelper_Toggle
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+
+Data.lua
+Core.lua
+Window.lua

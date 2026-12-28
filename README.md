@@ -2,11 +2,12 @@
 
 A desktop app for World of Warcraft: Forever that shows what auction items cost over time, which crafts make money, and how patches moved prices.
 
-- **Crafts:** profit per craft now and at usual prices, with a suggestion such as "Buy materials now" or "Wait to sell".
+- **Crafts:** for the recipes your characters know, when to buy the materials, when to sell the result, and the profit now and at those prices.
 - **Materials:** which materials are cheap or expensive compared with the last 14 days.
-- **Item pages:** price history with patch dates marked, the cheapest day of the week, and the full material cost.
+- **Item pages:** price history with patch dates marked, and the full material cost.
 - **Patch notes:** Blizzard's hotfixes that mention items, with the price change around each one.
 - **Watchlist:** the items you care about in one place.
+- **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes.
 
 ## Run it
 
@@ -19,12 +20,21 @@ npm start
 
 Every push also builds a Windows installer. Open the latest run under Actions and download `windows-installer`. It isn't code-signed, so Windows will warn you before it runs.
 
+## The in-game addon
+
+Open **In-game addon** in the app and press **Install addon**. Restart the game, then on each character open every profession window once so the addon can read your recipes. Type `/wah` to open it.
+
+Addons can't go online, so the app writes prices into the addon's folder and the addon saves your recipes for the app. Both happen on `/reload` or when you log out: type `/reload` to see newer prices, or to make new recipes appear in the app.
+
+Enchants and items that can't be sold have no price, so they aren't listed.
+
 ## How the numbers work
 
 - **Prices** come from [Umbral Market](https://umbralmarket.com/forever), which reads Blizzard's auction API about once an hour. No Blizzard key is needed. Their terms require the "Data by Umbral Market" link to stay visible.
 - **Price** is the feed's market value for one unit, not the single cheapest listing.
 - **Usual** is the middle daily price over the last 14 days. If a patch affected the item in that time, only days after the patch count.
 - **Low / High** means the price is at least 5% away from usual and beyond at least 80% of those days.
+- **Buy at or below / Sell at or above** are prices reached on about a quarter of those same days: good, but common enough to be worth waiting for. The Crafts screen shows how often such targets were reached within a week in your auction house.
 - **Sold per day** is an estimate. Blizzard doesn't publish sales.
 - **Profit** takes off the auction house cut (5%, or 15% at Blackwater). It leaves out deposits, crafting cooldowns and recipes whose materials aren't listed.
 - **Patch changes** compare three days after with three days before. They show timing, not proof of cause.
@@ -38,5 +48,7 @@ Hotfixes are read from one Blizzard news page. If Blizzard starts a new page, se
 ## Development
 
 `npm test` runs the tests. `npm run check:live` loads a real auction house and prints a summary, which is the quickest way to see whether the price feed has changed.
+
+The addon is in `addon/WowAuctionHelper`. Its test plays a session against a stand-in for the game client and needs `lua5.1`; without it that test is skipped.
 
 `src/core` holds the calculations, `src/main` downloads and saves data, and `src/ui` is the window.

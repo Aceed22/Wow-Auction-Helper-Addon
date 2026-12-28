@@ -1,7 +1,7 @@
 {
   "name": "wow-auction-helper",
   "productName": "WoW Auction Helper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Auction prices, craft profits and patch dates for World of Warcraft: Forever",
   "author": "Aceed22",
   "private": true,
@@ -17,6 +17,7 @@
     "appId": "com.aceed22.wowauctionhelper",
     "files": [
       "src/**/*",
+      "addon/**/*",
       "package.json"
     ],
     "win": {

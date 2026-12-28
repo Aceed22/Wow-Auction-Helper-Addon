@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DAY } from '../src/core/stats.js';
 import { formatMoney } from '../src/core/money.js';
 import { changeAround, linkPatches, parsePatchNotes, patchesFor } from '../src/core/patches.js';
-import { rate, timing, trackRecord, weekdayPattern } from '../src/core/timing.js';
+import { buyTarget, rate, sellTarget, targetRecord, timing, trackRecord } from '../src/core/timing.js';
 import { priceCraft, rankCrafts, saleCut } from '../src/core/crafts.js';
 import { flat, makeMarket, TODAY } from './helpers.js';
 
@@ -94,26 +94,38 @@ test('a craft with a missing or short material has no profit figure', () => {
   assert.equal(rankCrafts(makeMarket(things, [recipe]), 0.05).length, 0);
 });
 
-test('advice follows material and sale prices', () => {
-  const advice = (herb, flask) => {
-    const m = makeMarket({ Flask: { id: 1, prices: flat(1000), now: flask }, Herb: { id: 2, prices: flat(30), now: herb }, Vial: { id: 3, prices: flat(50), now: 50 } }, [recipe]);
-    return priceCraft(m, recipe, 0.05).advice;
-  };
-  assert.equal(advice(30, 1000), 'none');
-  assert.equal(advice(20, 1000), 'buy');
-  assert.equal(advice(30, 1300), 'sell');
-  assert.equal(advice(20, 1300), 'both');
-  assert.equal(advice(30, 800), 'wait');
+test('targets sit a quarter of the way in from the best recent prices', () => {
+  const prices = [10, 20, 30, 40, 50];
+  assert.deepEqual([buyTarget(prices), sellTarget(prices)], [20, 40]);
+  assert.equal(buyTarget([10, 20]), null);
 });
 
-test('weekday pattern finds a repeating cheap day despite a rising price', () => {
-  const series = Array.from({ length: 49 }, (_, i) => {
-    const day = TODAY - (49 - i) * DAY;
-    return { day, price: (1000 + i * 10) * (new Date(day * 1000).getUTCDay() === 0 ? 0.8 : 1) };
-  });
-  const pattern = weekdayPattern(series);
-  assert.equal(pattern.indexOf(Math.min(...pattern)), 0);
-  assert.equal(weekdayPattern(series.slice(-14)), null);
+test('advice follows the buy and sell targets', () => {
+  // Herbs move between 20 and 40, flasks between 900 and 1100.
+  const wave = (low, high) => Array.from({ length: 20 }, (_, i) => (i % 2 ? low : high));
+  const craft = (herb, flask) => {
+    const m = makeMarket({ Flask: { id: 1, prices: wave(900, 1100), now: flask }, Herb: { id: 2, prices: wave(20, 40), now: herb }, Vial: { id: 3, prices: flat(50), now: 50 } }, [recipe]);
+    return priceCraft(m, recipe, 0.05);
+  };
+  const c = craft(30, 1000);
+  assert.deepEqual([c.buyAt, c.sellAt, c.advice], [450, 1100, 'wait']);
+  assert.equal(Math.round(c.targetProfit), 595);
+  assert.equal(craft(20, 1000).advice, 'buy');
+  assert.equal(craft(30, 1100).advice, 'sell');
+  assert.equal(craft(20, 1100).advice, 'both');
+  assert.equal(craft(90, 1000).advice, 'wait'); // a loss today, but not at the targets
+});
+
+test('a craft that loses money even at its targets is not worth it', () => {
+  const m = makeMarket({ Flask: { id: 1, prices: flat(100), now: 100 }, Herb: { id: 2, prices: flat(30), now: 30 }, Vial: { id: 3, prices: flat(50), now: 50 } }, [recipe]);
+  assert.equal(priceCraft(m, recipe, 0.05).advice, 'loss');
+});
+
+test('target record counts targets met within a week', () => {
+  const m = makeMarket({ Flask: { id: 1, prices: [...flat(100, 14), ...flat(50, 14)], now: 50 }, Herb: { id: 2, prices: flat(30, 28), now: 30 }, Vial: { id: 3, prices: flat(50, 28), now: 50, sold: 0 } }, [recipe]);
+  const { buy, sell } = targetRecord(m);
+  assert.equal(buy.reached, 1);
+  assert.ok(sell.cases > 0 && sell.reached < 1);
 });
 
 test('track record reports what followed each rating', () => {
