@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DAY } from '../src/core/stats.js';
+import { formatMoney } from '../src/core/money.js';
+import { changeAround, linkPatches, parsePatchNotes, patchesFor } from '../src/core/patches.js';
+import { rate, timing, trackRecord, weekdayPattern } from '../src/core/timing.js';
+import { priceCraft, rankCrafts, saleCut } from '../src/core/crafts.js';
+import { flat, makeMarket, TODAY } from './helpers.js';
+
+const html = readFileSync(new URL('./fixtures/hotfixes.html', import.meta.url), 'utf8');
+const recipe = { name: 'Flask', product: 1, qty: 1, profession: 'alchemy', skill: 300, reagents: [[2, 20], [3, 1]] };
+
+test('money is shown in gold, silver and copper', () => {
+  assert.equal(formatMoney(191660), '19g 16s');
+  assert.equal(formatMoney(489), '4s 89c');
+  assert.equal(formatMoney(5), '5c');
+  assert.equal(formatMoney(-15000), '−1g 50s');
+  assert.equal(formatMoney(null), '–');
+});
+
+test('patch notes are split by day and keep their section', () => {
+  const days = parsePatchNotes(html);
+  assert.deepEqual(days.map((d) => d.date).slice(0, 2), ['December 17, 2026', 'December 16, 2026']);
+  assert.equal(days[0].day, Date.parse('2026-12-17T00:00Z') / 1000);
+  const flask = days.at(-1).notes.find((n) => n.text.startsWith('Flask of Distilled Wisdom'));
+  assert.equal(flask.section, 'Professions');
+  assert.equal(flask.text, 'Flask of Distilled Wisdom now requires 20 Dreamfoil (was 30) and 6 Icecap (was 10).');
+  assert.ok(!days.some((d) => d.notes.some((n) => /^Developers/.test(n.text))));
+});
+
+test('patch lines are linked to the items and material groups they name', () => {
+  const linked = linkPatches(parsePatchNotes(html), [
+    { id: 13511, name: 'Flask of Distilled Wisdom' }, { id: 13463, name: 'Dreamfoil' }, { id: 8836, name: "Arthas' Tears" },
+  ]);
+  const notes = linked.flatMap((p) => p.notes);
+  assert.deepEqual(notes.find((n) => n.text.startsWith('Flask of Distilled')).items, [13511, 13463]);
+  assert.ok(notes.find((n) => n.text.includes("Arthas' Tears")).items.includes(8836));
+  assert.deepEqual(notes.find((n) => n.text.includes('per node')).groups, ['herbs']);
+});
+
+test('a patch reaches crafted items through their materials', () => {
+  const market = makeMarket({ Flask: { id: 1, prices: flat(100), now: 100 }, Herb: { id: 2, prices: flat(5), now: 5, cls: 7, sub: 9 }, Vial: { id: 3, prices: flat(1), now: 1 } }, [recipe]);
+  market.patches = [{ date: 'x', day: TODAY - 6 * DAY, notes: [{ text: 'herbs', items: [], groups: ['herbs'] }] }];
+  assert.equal(patchesFor(market, market.items.get(1)).length, 1);
+  assert.equal(patchesFor(market, market.items.get(3)).length, 0);
+});
+
+test('price change around a patch leaves out the day itself', () => {
+  const series = [100, 100, 100, 999, 50, 50, 50].map((price, i) => ({ day: i * DAY, price }));
+  assert.equal(changeAround(series, 3 * DAY), -0.5);
+  assert.equal(changeAround(series, 6 * DAY), null);
+});
+
+test('prices are rated low, normal or high against recent days', () => {
+  const earlier = [100, 102, 98, 101, 99, 100, 103];
+  assert.equal(rate(80, earlier).state, 'low');
+  assert.equal(rate(100, earlier).state, 'normal');
+  assert.equal(rate(97, earlier).state, 'normal'); // lowest yet, but only by 3%
+  assert.equal(rate(130, earlier).state, 'high');
+  assert.equal(rate(100, [100, 100]).state, 'unknown');
+});
+
+test('only days after a patch decide what is normal', () => {
+  const prices = [...flat(300, 12), ...flat(200, 8)];
+  const market = makeMarket({ Flask: { id: 1, prices, now: 200 } });
+  const item = market.items.get(1);
+  assert.equal(timing(market, item).usual, 200);
+  market.patches = [{ date: 'p', day: TODAY - 7 * DAY, notes: [{ text: '', items: [1], groups: [] }] }];
+  const t = timing(market, item);
+  assert.deepEqual([t.usual, t.days, t.settling, t.patchDate], [200, 6, false, 'p']);
+  market.patches[0].day = TODAY - 2 * DAY;
+  assert.equal(timing(market, item).settling, true);
+});
+
+test('today is not counted as history', () => {
+  const market = makeMarket({ Flask: { id: 1, prices: flat(100), now: 500 } });
+  assert.equal(market.items.get(1).series.length, 20);
+  assert.equal(timing(market, market.items.get(1)).state, 'high');
+});
+
+test('a craft is costed after the auction house cut', () => {
+  const market = makeMarket({ Flask: { id: 1, prices: flat(1000), now: 1000 }, Herb: { id: 2, prices: flat(30), now: 30 }, Vial: { id: 3, prices: flat(50), now: 50 } }, [recipe]);
+  const c = priceCraft(market, recipe, saleCut('alliance'));
+  assert.deepEqual([c.cost, c.revenue, c.profit], [650, 950, 300]);
+  assert.equal(priceCraft(market, recipe, saleCut('neutral')).profit, 200);
+});
+
+test('a craft with a missing or short material has no profit figure', () => {
+  const things = { Flask: { id: 1, prices: flat(1000), now: 1000 }, Herb: { id: 2, prices: flat(30), now: 30, listed: 19 }, Vial: { id: 3, prices: flat(50), now: 50 } };
+  assert.equal(rankCrafts(makeMarket(things, [recipe]), 0.05).length, 0);
+  delete things.Vial;
+  things.Herb.listed = 500;
+  assert.equal(rankCrafts(makeMarket(things, [recipe]), 0.05).length, 0);
+});
+
+test('advice follows material and sale prices', () => {
+  const advice = (herb, flask) => {
+    const m = makeMarket({ Flask: { id: 1, prices: flat(1000), now: flask }, Herb: { id: 2, prices: flat(30), now: herb }, Vial: { id: 3, prices: flat(50), now: 50 } }, [recipe]);
+    return priceCraft(m, recipe, 0.05).advice;
+  };
+  assert.equal(advice(30, 1000), 'none');
+  assert.equal(advice(20, 1000), 'buy');
+  assert.equal(advice(30, 1300), 'sell');
+  assert.equal(advice(20, 1300), 'both');
+  assert.equal(advice(30, 800), 'wait');
+});
+
+test('weekday pattern finds a repeating cheap day despite a rising price', () => {
+  const series = Array.from({ length: 49 }, (_, i) => {
+    const day = TODAY - (49 - i) * DAY;
+    return { day, price: (1000 + i * 10) * (new Date(day * 1000).getUTCDay() === 0 ? 0.8 : 1) };
+  });
+  const pattern = weekdayPattern(series);
+  assert.equal(pattern.indexOf(Math.min(...pattern)), 0);
+  assert.equal(weekdayPattern(series.slice(-14)), null);
+});
+
+test('track record reports what followed each rating', () => {
+  const market = makeMarket({ A: { id: 1, prices: [...flat(100, 14), 50, 50, 50, 100], now: 100 } });
+  const { low } = trackRecord(market);
+  assert.equal(low.rose, 1 / low.cases);
+});

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'">
+<title>WoW Auction Helper</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <nav id="tabs" aria-label="Screens"></nav>
+  <div class="search">
+    <input id="search" type="search" placeholder="Find an item" aria-label="Find an item" autocomplete="off">
+    <ul id="results" hidden></ul>
+  </div>
+</header>
+<div class="bar">
+  <select id="region" aria-label="Region"><option value="us">Americas</option><option value="eu">Europe</option></select>
+  <select id="set" aria-label="Ruleset"></select>
+  <select id="faction" aria-label="Auction house"><option value="alliance">Alliance</option><option value="horde">Horde</option><option value="neutral">Blackwater</option></select>
+  <span id="age" role="status"></span>
+  <button id="refresh" type="button">Refresh</button>
+  <a href="https://umbralmarket.com/forever" target="_blank" rel="noopener">Data by Umbral Market</a>
+</div>
+<div id="problems" role="alert" hidden></div>
+<main id="view" tabindex="-1"></main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
