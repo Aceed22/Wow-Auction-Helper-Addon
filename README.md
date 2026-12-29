@@ -5,7 +5,7 @@ A desktop app for World of Warcraft: Forever that shows what auction items cost 
 - **Crafts:** for the recipes your characters know, when to buy the materials, when to sell the result, and the profit now and at those prices.
 - **Materials:** which materials are cheap or expensive compared with the last 14 days.
 - **Item pages:** price history with patch dates marked, and the full material cost.
-- **Patch notes:** Blizzard's hotfixes that mention items, with the price change around each one.
+- **Patch notes:** which prices a new patch is likely to move and what to do about it, with a desktop notification while the app is running. Below that, Blizzard's past hotfixes that mention items, with the price change around each one.
 - **Watchlist:** the items you care about in one place.
 - **Price alerts:** a notification when a material drops to its buy price or a craft reaches its sell price.
 - **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes, plus a ledger of your auction purchases and sales and a graph of your gold.
@@ -55,12 +55,13 @@ The **Alerts** screen shows what is at its target now and lets you choose what t
 - **Sold per day** is an estimate. Blizzard doesn't publish sales.
 - **Profit** takes off the auction house cut (5%, or 15% at Blackwater). It leaves out deposits, crafting cooldowns and recipes whose materials aren't listed.
 - **Patch changes** compare three days after with three days before. They show timing, not proof of cause.
+- **Patch warnings** are read from the wording of Blizzard's notes and shown for five days. A price is expected to fall when an item gets cheaper to make or easier to get, or when at least half its material cost does. It may rise when an item needs more materials or becomes harder to get. Materials that recipes now need less of get no warning: after the December 11 flask change, Dreamfoil went up for days because more flasks were made. The Patch notes screen shows how often past warnings would have been right, but only a few patches have changed recipes or gathering, so treat that as an early sign.
 
 The app keeps only the latest download of each house in its data folder and replaces it on every update.
 
-## Patch notes address
+## Where patch notes come from
 
-Hotfixes are read from one Blizzard news page. If Blizzard starts a new page, set `patchUrl` in `settings.json` in the app's data folder (`%APPDATA%\WoW Auction Helper` on Windows).
+The app reads Blizzard's Forever hotfix page, and looks on the World of Warcraft news page for newer Forever hotfix or update notes. Changes Blizzard makes without posting notes, and test realm changes, aren't covered. To read a different page first, set `patchUrl` in `settings.json` in the app's data folder (`%APPDATA%\WoW Auction Helper` on Windows).
 
 ## Development
 

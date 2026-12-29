@@ -69,8 +69,10 @@ test('only days after a patch decide what is normal', () => {
   market.patches = [{ date: 'p', day: TODAY - 7 * DAY, notes: [{ text: '', items: [1], groups: [] }] }];
   const t = timing(market, item);
   assert.deepEqual([t.usual, t.days, t.settling, t.patchDate], [200, 6, false, 'p']);
-  market.patches[0].day = TODAY - 2 * DAY;
-  assert.equal(timing(market, item).settling, true);
+  for (const day of [TODAY - 2 * DAY, TODAY]) {
+    market.patches[0].day = day;
+    assert.equal(timing(market, item).settling, true);
+  }
 });
 
 test('today is not counted as history', () => {
