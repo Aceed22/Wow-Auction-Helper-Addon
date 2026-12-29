@@ -99,3 +99,6 @@ tbody tr:hover { background: var(--hover); }
 .empty { padding: 40px 0; }
 .loading { opacity: .5; }
 @media (forced-colors: active) { nav button[aria-current] { border-color: Highlight; } }
+.options { display: grid; gap: 10px; }
+.options label { display: flex; align-items: center; gap: 7px; }
+.options input[type=number] { width: 76px; }

@@ -1,15 +1,15 @@
 import { el, percent } from './dom.js';
 import { priceChart } from './chart.js';
+import { alertsScreen } from './alerts.js';
 import { formatMoney as money } from '../core/money.js';
 
 const $ = (id) => document.getElementById(id);
-const TABS = { crafts: 'Crafts', materials: 'Materials', watch: 'Watchlist', patches: 'Patch notes', addon: 'In-game addon' };
+const TABS = { crafts: 'Crafts', materials: 'Materials', watch: 'Watchlist', alerts: 'Alerts', patches: 'Patch notes', addon: 'In-game addon' };
 const ADVICE = {
   both: 'Buy, craft and sell now', buy: 'Buy materials now', sell: 'Sell any you have now', wait: 'Wait for a better price',
   loss: 'Not worth crafting', unknown: 'Too little history',
 };
 const STATE = { low: 'Low', normal: 'Normal', high: 'High', unknown: 'Too little history' };
-const HOUR = 3600_000;
 const PAGE = 100;
 
 let settings;
@@ -78,7 +78,7 @@ async function render() {
   }, name)));
   if (!data) return;
   if (openItem != null) return renderItem(openItem);
-  $('view').replaceChildren(...{ crafts, materials, watch, patches, addon }[tab]());
+  $('view').replaceChildren(...{ crafts, materials, watch, alerts, patches, addon }[tab]());
 }
 
 function check(label, key, onchange) {
@@ -170,6 +170,15 @@ function watch() {
   fill(holder, 'watch', priceColumns, withChange(data.watch), 'Your watchlist is empty. Open any item and press Watch to add it.');
   return [el('h1', {}, 'Watchlist'), holder];
 }
+
+const alerts = () => alertsScreen({
+  list: data.alerts, rules: settings.alerts, hasTray, itemLink, knowsRecipes: data.addon.characters.length > 0,
+  change: async (change) => {
+    settings = await window.api.settings({ alerts: change });
+    data.alerts = await window.api.alerts();
+    if (tab === 'alerts' && openItem == null) render();
+  },
+});
 
 function patches() {
   if (!data.patches.length) return [el('h1', {}, 'Patch notes'), el('p', { class: 'empty soft' }, 'No patch notes are loaded. Press Refresh to try again.')];
@@ -368,6 +377,7 @@ async function toggleWatch(id) {
   const has = settings.watch.includes(id);
   settings = await window.api.settings({ watch: has ? settings.watch.filter((w) => w !== id) : [...settings.watch, id] });
   data.watch = await window.api.watch();
+  data.alerts = await window.api.alerts();
   render();
 }
 
@@ -401,14 +411,22 @@ for (const key of ['region', 'set', 'faction']) {
   });
 }
 
-const { settings: saved, rulesets } = await window.api.start();
+const { settings: saved, rulesets, hasTray, open } = await window.api.start();
 settings = saved;
 $('set').append(...Object.entries(rulesets).map(([key, name]) => el('option', { value: key }, name)));
 for (const key of ['region', 'set', 'faction']) $(key).value = settings[key];
+const openFromAlert = (item) => {
+  if (item != null) { showItem(item); return; }
+  tab = 'alerts';
+  openItem = null;
+  render();
+};
+if (open) { tab = 'alerts'; openItem = open.item; }
 await render();
 await load();
 setInterval(showAge, 60_000);
-setInterval(() => load(), HOUR);
+window.api.onUpdated(() => load());
+window.api.onOpen(openFromAlert);
 // Coming back from the game is when new recipes may have been saved.
 window.addEventListener('focus', async () => {
   if (!data) return;
