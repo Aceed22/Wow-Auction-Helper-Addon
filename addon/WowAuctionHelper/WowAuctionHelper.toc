@@ -2,7 +2,7 @@
 ## Title: WoW Auction Helper
 ## Notes: When to buy materials for the recipes you know, and when to sell what you craft. Also keeps a ledger of your auctions and your gold over time. Data by Umbral Market, umbralmarket.com/forever
 ## Author: Aceed22
-## Version: 0.3.0
+## Version: 0.4.0
 ## SavedVariables: WowAuctionHelperDB
 ## AddonCompartmentFunc: WowAuctionHelper_Toggle
 ## IconTexture: Interface\Icons\INV_Misc_Coin_01
@@ -10,5 +10,8 @@
 Data.lua
 Core.lua
 Ledger.lua
+Deposits.lua
+Crafted.lua
 History.lua
+Results.lua
 Window.lua

@@ -83,10 +83,13 @@ function ns.CraftsFor(id, profitableOnly)
 		local craft = data.crafts[recipeID]
 		if craft then
 			local keep = craft.makes * (1 - data.cut)
+			local lost = ns.LostDeposits(craft)
 			local row = {
 				craft = craft,
-				profit = craft.price * keep - craft.cost,
-				targetProfit = craft.sellAt * keep - craft.buyAt,
+				profit = craft.price * keep - craft.cost - lost,
+				targetProfit = craft.sellAt * keep - craft.buyAt - lost,
+				lost = lost,
+				days = math.max(1, (craft.cooldown or 0) / 24), -- how long one craft uses up
 				buyNow = craft.cost <= craft.buyAt,
 				sellNow = craft.price >= craft.sellAt,
 			}
@@ -97,7 +100,8 @@ function ns.CraftsFor(id, profitableOnly)
 		end
 	end
 	table.sort(list, function(a, b)
-		if a.targetProfit ~= b.targetProfit then return a.targetProfit > b.targetProfit end
+		local x, y = a.targetProfit / a.days, b.targetProfit / b.days
+		if x ~= y then return x > y end
 		return a.craft.name < b.craft.name
 	end)
 	return list, unpriced

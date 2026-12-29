@@ -51,9 +51,10 @@ export function priceFile({ crafts, ts, house, faction, cut }) {
   for (const c of crafts) {
     if (c.buyAt == null || c.sellAt == null) continue;
     for (const m of c.materials) names.set(m.id, m.name);
+    names.set(c.productId, c.productName);
     rows.set(c.spell, {
       name: c.name, product: c.productId, makes: c.makes, cost: Math.round(c.cost), buyAt: Math.round(c.buyAt),
-      price: Math.round(c.price), sellAt: Math.round(c.sellAt), sold: Math.round((c.soldPerDay ?? 0) * 10) / 10,
+      price: Math.round(c.price), sellAt: Math.round(c.sellAt), failed: Math.round(c.failed * 100) / 100, cooldown: c.cooldown, sold: Math.round((c.soldPerDay ?? 0) * 10) / 10,
       materials: c.materials.map((m) => ({ id: m.id, count: m.count, price: Math.round(m.price), buyAt: m.buyAt == null ? undefined : Math.round(m.buyAt) })),
     });
   }
@@ -66,8 +67,8 @@ export async function writePrices(gameDir, data) {
   await rename(`${file}.tmp`, file);
 }
 
-/** Every character the addon has seen, as [{ id, name, faction, recipes: [spell] }]. */
-export async function readCharacters(gameDir) {
+/** What the addon has saved, one table for each game account. */
+async function readSaved(gameDir) {
   const accounts = path.join(gameDir, 'WTF', 'Account');
   let folders;
   try { folders = await readdir(accounts); } catch { return []; }
@@ -75,8 +76,28 @@ export async function readCharacters(gameDir) {
   for (const account of folders) {
     let text;
     try { text = await readFile(path.join(accounts, account, 'SavedVariables', `${NAME}.lua`), 'utf8'); } catch { continue; }
-    const characters = parseSavedVariables(text).WowAuctionHelperDB?.get('characters');
-    for (const [id, c] of characters ?? []) {
+    const db = parseSavedVariables(text).WowAuctionHelperDB;
+    if (db) found.push(db);
+  }
+  return found;
+}
+
+/** Deposits the addon has read at an auction house, as item -> copper for one item. */
+export async function readDeposits(gameDir) {
+  const deposits = new Map();
+  for (const db of await readSaved(gameDir)) {
+    for (const [id, copper] of db.get('deposits') ?? []) {
+      if (Number.isInteger(id) && copper > 0) deposits.set(id, copper);
+    }
+  }
+  return deposits;
+}
+
+/** Every character the addon has seen, as [{ id, name, faction, recipes: [spell] }]. */
+export async function readCharacters(gameDir) {
+  const found = [];
+  for (const db of await readSaved(gameDir)) {
+    for (const [id, c] of db.get('characters') ?? []) {
       const recipes = [...(c.get('recipes')?.keys() ?? [])].filter(Number.isInteger);
       if (recipes.length) found.push({ id: String(id), name: String(c.get('name') ?? 'Unnamed'), faction: c.get('faction') ?? null, recipes });
     }

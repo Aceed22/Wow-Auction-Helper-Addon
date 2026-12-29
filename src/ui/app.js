@@ -17,10 +17,14 @@ let data = null;
 let tab = 'crafts';
 let openItem = null;
 let loadCount = 0;
+// Crafts with a cooldown are ordered by what they earn for each day of it.
+const PER_DAY = { profit: 'dailyProfit', targetProfit: 'dailyTargetProfit' };
 const filter = { profession: '', minSold: 5, profitable: true, state: '', knownBy: null };
 const sort = { crafts: ['profit', -1], materials: ['soldPerDay', -1], watch: ['name', 1] };
 
 const signed = (v) => el('span', { class: v > 0 ? 'up' : v < 0 ? 'down' : null }, money(v));
+const hours = (h) => (h < 1 ? `${Math.round(h * 60)} min` : `${h} h`);
+const craftProfit = (c, key) => [signed(c[key]), c.cooldown > 24 && c[key] != null && el('div', { class: 'soft small' }, `${money(c[PER_DAY[key]])} a day`)];
 const perDay = (v) => (v == null ? '–' : v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1));
 const itemLink = (id, name) => el('button', { class: 'link', type: 'button', onclick: () => showItem(id) }, name);
 
@@ -94,14 +98,14 @@ function crafts() {
   const holder = el('div', { class: 'panel table' });
   const names = Object.entries(data.professions).filter(([key]) => data.crafts.some((c) => c.profession === key));
   const columns = [
-    ['name', 'Craft', (c) => itemLink(c.productId, c.name)],
+    ['name', 'Craft', (c) => [itemLink(c.productId, c.name), c.cooldown && el('div', { class: 'soft small' }, `${hours(c.cooldown)} cooldown`)]],
     ['advice', 'What to do', (c) => ADVICE[c.advice], 'text'],
     ['cost', 'Materials now', (c) => money(c.cost)],
     ['buyAt', 'Buy at', (c) => money(c.buyAt)],
     ['price', 'Sells for', (c) => money(c.price)],
     ['sellAt', 'Sell at', (c) => money(c.sellAt)],
-    ['profit', 'Profit now', (c) => signed(c.profit)],
-    ['targetProfit', 'At targets', (c) => signed(c.targetProfit)],
+    ['profit', 'Profit now', (c) => craftProfit(c, 'profit')],
+    ['targetProfit', 'At targets', (c) => craftProfit(c, 'targetProfit')],
     ['soldPerDay', 'Sold per day', (c) => perDay(c.soldPerDay)],
   ];
   const { characters } = data.addon;
@@ -119,7 +123,7 @@ function crafts() {
   update();
   return [
     el('h1', {}, 'What to craft'),
-    el('p', { class: 'soft' }, `Profit for one craft after the ${Math.round(data.cut * 100)}% auction house cut. Deposits and crafting cooldowns aren’t included. ${targetsText()}`),
+    el('p', { class: 'soft' }, `Profit for one craft after the ${Math.round(data.cut * 100)}% auction house cut. Crafts with a cooldown over a day are ordered by profit per day. ${depositsText()} ${targetsText()}`),
     el('div', { class: 'filters' },
       characters.length > 0 && el('select', { 'aria-label': 'Known by', onchange: (e) => { filter.knownBy = e.target.value; pickKnown(); update(); } },
         [['any', 'Recipes my characters know'], ...characters.map((c) => [c.id, `Recipes ${c.name} knows`]), ['', 'All recipes']]
@@ -129,6 +133,13 @@ function crafts() {
       minSold(update), check('Worth crafting only', 'profitable', update)),
     holder,
   ];
+}
+
+function depositsText() {
+  const read = data.crafts.filter((c) => c.deposit != null).length;
+  return read
+    ? `The deposits you are likely to lose on listings that don’t sell are taken off for the ${read.toLocaleString()} crafts whose deposit the addon has read.`
+    : 'Deposits aren’t counted yet: with the addon on, visit an auction house, type /reload, then press Refresh here.';
 }
 
 function targetsText() {
@@ -202,7 +213,7 @@ function addon() {
   };
   return [
     el('h1', {}, 'In-game addon'),
-    el('p', { class: 'soft' }, 'Shows the recipes your characters know in the game, with when to buy the materials and when to sell the result. It also keeps a ledger of your auction purchases and sales, and a graph of your gold.'),
+    el('p', { class: 'soft' }, 'Shows the recipes your characters know in the game, with when to buy the materials and when to sell the result. It also keeps a ledger of your auction purchases and sales, a graph of your gold, and what each craft really earned.'),
     el('section', { class: 'panel' },
       el('h2', {}, installed ? 'Installed' : 'Not installed yet'),
       installed && el('p', {}, `In ${gameDir}. This app updates its prices whenever it refreshes.`),
@@ -217,6 +228,7 @@ function addon() {
         'On each character, open every profession window once. That is how the addon learns your recipes.',
         'Type /wah in the game to see when to buy and when to sell.',
         'Type /reload to load newer prices, and to send your recipes to this app.',
+        'Open the Results tab to compare what your crafts earned with what was predicted when you made them.',
       ].map((t) => el('li', {}, t)))),
     el('section', { class: 'panel' },
       el('h2', {}, 'Characters'),
@@ -231,7 +243,7 @@ function fill(holder, name, columns, rows, emptyText, limit = PAGE) {
   if (!rows.length) { holder.replaceChildren(el('p', { class: 'empty soft', style: 'padding-inline: 18px' }, emptyText)); return; }
   const [key, dir] = sort[name];
   const text = { advice: ADVICE, state: STATE }[key];
-  const value = (r) => (text ? text[r[key]] : r[key]);
+  const value = (r) => (text ? text[r[key]] : r[PER_DAY[key]] ?? r[key]);
   const sorted = [...rows].sort((a, b) => {
     const [x, y] = [value(a), value(b)];
     if (x == null || y == null) return (x == null) - (y == null);
@@ -349,7 +361,9 @@ function recipePanels(item) {
       c.profit == null
         ? el('p', {}, 'At least one material has no price here, so the cost is unknown.')
         : el('p', {}, el('strong', {}, ADVICE[c.advice]), `. Materials cost ${money(c.cost)} and you receive ${money(c.revenue)}: `, signed(c.profit), ` ${c.profit >= 0 ? 'profit' : 'loss'}.`,
-          c.targetProfit != null && [` Buy all materials for ${money(c.buyAt)} or less and sell at ${money(c.sellAt)} or more each to make `, signed(c.targetProfit), '.'])),
+          c.targetProfit != null && [` Buy all materials for ${money(c.buyAt)} or less and sell at ${money(c.sellAt)} or more each to make `, signed(c.targetProfit), '.'],
+          c.lostDeposits > 0 && ` This takes off ${money(c.lostDeposits)} for deposits lost on listings that don’t sell.`,
+          c.cooldown && ` You can craft it once every ${hours(c.cooldown)}.`)),
     el('table', {},
       el('thead', {}, el('tr', {}, ['Material', 'Needed', 'Each', 'Total', 'Buy at or below', 'Price is'].map((t) => el('th', { scope: 'col' }, t)))),
       el('tbody', {}, c.materials.map((m) => el('tr', {},

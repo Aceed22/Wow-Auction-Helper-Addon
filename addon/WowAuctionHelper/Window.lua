@@ -54,6 +54,16 @@ local function ShowTooltip(button)
 	GameTooltip:AddDoubleLine("Selling for now", ns.Money(craft.price) .. " each", 0.9, 0.9, 0.9, 1, 1, 1)
 	GameTooltip:AddDoubleLine("Sell at or above", ns.Money(craft.sellAt) .. " each", 0.9, 0.9, 0.9, 1, 1, 1)
 	if craft.makes > 1 then GameTooltip:AddDoubleLine("Makes", craft.makes, 0.9, 0.9, 0.9, 1, 1, 1) end
+	if row.lost > 0 then
+		GameTooltip:AddDoubleLine("Deposits likely lost before it sells", ns.Money(row.lost), 0.9, 0.9, 0.9, 1, 1, 1)
+	elseif not ns.Deposit(craft.product) then
+		GameTooltip:AddLine(GREY .. "Deposit not known yet. Visit an auction house.|r")
+	end
+	if craft.cooldown then
+		local wait = craft.cooldown < 1 and ("%d minutes"):format(craft.cooldown * 60 + 0.5) or craft.cooldown == 1 and "1 hour" or ("%d hours"):format(craft.cooldown)
+		GameTooltip:AddDoubleLine("Cooldown", wait, 0.9, 0.9, 0.9, 1, 1, 1)
+		if row.days > 1 then GameTooltip:AddDoubleLine("Profit per day, at targets", ns.Money(row.targetProfit / row.days), 0.9, 0.9, 0.9, 1, 1, 1) end
+	end
 	GameTooltip:AddDoubleLine("Sold per day (estimate)", craft.sold, 0.9, 0.9, 0.9, 1, 1, 1)
 	GameTooltip:Show()
 end
@@ -73,7 +83,7 @@ end
 local function FillRow(button, row)
 	local craft = row.craft
 	button.row = row
-	button.cells[1]:SetText(craft.name)
+	button.cells[1]:SetText(row.days > 1 and ("%s %s(%dh)|r"):format(craft.name, GREY, craft.cooldown) or craft.name)
 	if row.worthIt then
 		button.cells[2]:SetText(row.buyNow and GREEN .. "Buy now, " .. ns.Money(craft.cost) .. "|r" or "Wait for " .. ns.Money(craft.buyAt))
 	else
@@ -200,8 +210,8 @@ local function CreateTabs()
 		pane:SetAllPoints()
 		window.panes[i] = pane
 		local button = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-		button:SetSize(76, 22)
-		button:SetPoint("TOPRIGHT", -14 - (#names - i) * 78, -32)
+		button:SetSize(64, 22)
+		button:SetPoint("TOPRIGHT", -14 - (#names - i) * 66, -32)
 		button:SetText(name)
 		button:SetScript("OnClick", function()
 			tab = i

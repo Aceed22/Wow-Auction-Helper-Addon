@@ -5,10 +5,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseSavedVariables, toLua } from '../src/core/lua.js';
-import { findGame, installAddon, isInstalled, priceFile, readCharacters, writePrices } from '../src/main/addon.js';
+import { findGame, installAddon, isInstalled, priceFile, readCharacters, readDeposits, writePrices } from '../src/main/addon.js';
 
 const craft = {
-  spell: 17636, name: 'Flask of "Distilled" Wisdom', productId: 13511, makes: 1, cost: 165100, buyAt: 160000, price: 191660, sellAt: 210000, soldPerDay: 80.96,
+  spell: 17636, name: 'Flask of "Distilled" Wisdom', productName: 'Flask', failed: 0, cooldown: null, productId: 13511, makes: 1, cost: 165100, buyAt: 160000, price: 191660, sellAt: 210000, soldPerDay: 80.96,
   materials: [{ id: 13463, name: "Dream\\foil", count: 20, price: 3801, buyAt: 3700 }, { id: 8925, name: 'Crystal Vial', count: 1, price: 489, buyAt: null }],
 };
 const prices = { crafts: [craft, { ...craft, spell: 1, buyAt: null }], ts: 1798441200, house: 'Americas Normal Alliance', faction: 'alliance', cut: 0.05 };
@@ -63,7 +63,8 @@ test('reads known recipes for every account and character', () => inGame(async (
   const dir = path.join(gameDir, 'WTF', 'Account', '123#1', 'SavedVariables');
   await mkdir(dir, { recursive: true });
   await mkdir(path.join(gameDir, 'WTF', 'Account', 'SavedVariables'));
-  await writeFile(path.join(dir, 'WowAuctionHelper.lua'), 'WowAuctionHelperDB = {\n["characters"] = {\n["P-1"] = {\n["name"] = "Zed",\n["recipes"] = {\n[17636] = 171,\n[17635] = 171,\n},\n},\n["P-2"] = {\n["name"] = "New",\n["recipes"] = {\n},\n},\n},\n}\n');
+  await writeFile(path.join(dir, 'WowAuctionHelper.lua'), 'WowAuctionHelperDB = {\n["characters"] = {\n["P-1"] = {\n["name"] = "Zed",\n["recipes"] = {\n[17636] = 171,\n[17635] = 171,\n},\n},\n["P-2"] = {\n["name"] = "New",\n["recipes"] = {\n},\n},\n},\n["deposits"] = {\n[13511] = 1250,\n},\n}\n');
+  assert.deepEqual([...await readDeposits(gameDir)], [[13511, 1250]]);
   assert.deepEqual(await readCharacters(gameDir), [{ id: 'P-1', name: 'Zed', faction: null, recipes: [17636, 17635] }]);
 }));
 

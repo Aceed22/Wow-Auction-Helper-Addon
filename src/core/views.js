@@ -37,7 +37,7 @@ export function itemView(market, id, faction) {
       .filter((r) => market.items.has(r.product))
       .map((r) => priceCraft(market, r, cut))
       .filter((c) => c.profit != null)
-      .sort((a, b) => b.profit - a.profit)
+      .sort((a, b) => b.dailyProfit - a.dailyProfit)
       .slice(0, 8),
   };
 }

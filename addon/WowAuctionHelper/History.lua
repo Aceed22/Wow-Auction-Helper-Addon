@@ -25,6 +25,12 @@ local function ShowEntry(row)
 	local entry = row.item.entry
 	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
 	GameTooltip:AddLine(entry.name)
+	if entry.kind == "unsold" then
+		GameTooltip:AddDoubleLine("Listed by", row.item.owner, 0.9, 0.9, 0.9, 1, 1, 1)
+		GameTooltip:AddDoubleLine("Deposit lost", entry.unknown and "Not known" or ns.Money(entry.total), 0.9, 0.9, 0.9, 1, 1, 1)
+		GameTooltip:Show()
+		return
+	end
 	GameTooltip:AddDoubleLine(entry.kind == "sale" and "Sold by" or "Bought by", row.item.owner, 0.9, 0.9, 0.9, 1, 1, 1)
 	if entry.who then
 		GameTooltip:AddDoubleLine(entry.kind == "sale" and "Buyer" or "Seller", entry.who, 0.9, 0.9, 0.9, 1, 1, 1)
@@ -58,7 +64,7 @@ local function LedgerRow(index)
 end
 
 function ledger.Refresh(id, since)
-	local list, spent, earned = ns.LedgerFor(id, since)
+	local list, spent, earned, lost = ns.LedgerFor(id, since)
 	local shown = math.min(#list, MOST_ROWS)
 	for i = 1, shown do
 		local row = ledger.rows[i] or LedgerRow(i)
@@ -67,7 +73,7 @@ function ledger.Refresh(id, since)
 		local entry, sale = item.entry, item.entry.kind == "sale"
 		row.item = item
 		row.cells[1]:SetText(date("%d %b %H:%M", entry.t))
-		row.cells[2]:SetText(sale and "Sold" or "Bought")
+		row.cells[2]:SetText(sale and "Sold" or entry.kind == "unsold" and "Unsold" or "Bought")
 		row.cells[3]:SetText(entry.name)
 		row.cells[4]:SetText(entry.count)
 		row.cells[5]:SetText(ns.Money(entry.total / entry.count))
@@ -79,8 +85,8 @@ function ledger.Refresh(id, since)
 	if #list == 0 then
 		return "Nothing recorded for this period. Purchases and sales are added when you open a mailbox with auction mail in it.", ""
 	end
-	local footer = ("Spent %s, earned %s after the auction house cut. Difference %s"):format(ns.Money(spent), ns.Money(earned), Signed(earned - spent))
-	local note = "Dates are when the mail was first seen. Deposits aren't included."
+	local footer = ("Spent %s, earned %s after the cut, lost %s in deposits. Difference %s"):format(ns.Money(spent), ns.Money(earned), ns.Money(lost), Signed(earned - spent - lost))
+	local note = "Dates are when the mail was first seen. Unsold auctions show the deposit you lost."
 	if #list > shown then note = ("Showing the latest %d of %d. "):format(shown, #list) .. note end
 	return nil, footer .. "\n" .. GREY .. note .. "|r"
 end

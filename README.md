@@ -7,7 +7,7 @@ A desktop app for World of Warcraft: Forever that shows what auction items cost 
 - **Item pages:** price history with patch dates marked, and the full material cost.
 - **Patch notes:** Blizzard's hotfixes that mention items, with the price change around each one.
 - **Watchlist:** the items you care about in one place.
-- **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes, plus a ledger of your auction purchases and sales and a graph of your gold.
+- **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes, plus a ledger of your auction purchases and sales, a graph of your gold, and what each craft really earned.
 
 ## Run it
 
@@ -26,11 +26,18 @@ Open **In-game addon** in the app and press **Install addon**. Restart the game,
 
 Addons can't go online, so the app writes prices into the addon's folder and the addon saves your recipes for the app. Both happen on `/reload` or when you log out: type `/reload` to see newer prices, or to make new recipes appear in the app.
 
-The **Ledger** tab lists what you bought and sold, read from your auction mail. An auction is added when you open a mailbox with its mail in it, so open your mail with the addon on before collecting. A sale is added when its gold arrives, not at the "sale pending" mail. Deposits, including those lost on expired auctions, aren't counted.
+The **Ledger** tab lists what you bought and sold, read from your auction mail. An auction is added when you open a mailbox with its mail in it, so open your mail with the addon on before collecting. A sale is added when its gold arrives, not at the "sale pending" mail. Expired and cancelled auctions show the deposit you lost.
+
+The **Results** tab compares what your crafts earned with what the app predicted at the moment you made them.
+
+- It covers crafts made with the addon on and prices loaded. Making something records its prediction.
+- Sales are matched to crafts by item name, oldest craft first, across all your characters, so selling on another character works. If you also sell that item from another source, those sales are counted too.
+- Materials cost what you paid at the auction house, oldest purchase first. Any you didn't buy there count at their price when you crafted.
+- Only the part you have sold is compared.
 
 The **Gold** tab graphs each character's gold, or all of them together, from the first login with the addon on. It keeps one amount per hour, and one per day after 90 days.
 
-Both can only cover the time since the addon was installed, because the game keeps no history to read. Deleting the addon's file in `WTF/Account/.../SavedVariables` deletes them.
+All three can only cover the time since the addon was installed, because the game keeps no history to read. Deleting the addon's file in `WTF/Account/.../SavedVariables` deletes them.
 
 Enchants and items that can't be sold have no price, so they aren't listed.
 
@@ -42,7 +49,9 @@ Enchants and items that can't be sold have no price, so they aren't listed.
 - **Low / High** means the price is at least 5% away from usual and beyond at least 80% of those days.
 - **Buy at or below / Sell at or above** are prices reached on about a quarter of those same days: good, but common enough to be worth waiting for. The Crafts screen shows how often such targets were reached within a week in your auction house.
 - **Sold per day** is an estimate. Blizzard doesn't publish sales.
-- **Profit** takes off the auction house cut (5%, or 15% at Blackwater). It leaves out deposits, crafting cooldowns and recipes whose materials aren't listed.
+- **Profit** takes off the auction house cut (5%, or 15% at Blackwater). It leaves out recipes whose materials aren't listed.
+- **Deposits** come back when an item sells, so profit takes off only those you are likely to lose first, from the share of listings that sell across the region. Without that figure, half are assumed to sell. The addon reads each deposit from the game when you visit an auction house, for the recipes your characters know, at the length you last listed for (24 hours until then). Until it has, no deposit is taken off. Gear may only get one after you list it.
+- **Cooldowns** over a day spread a craft's profit over the days it takes, for ordering the list. Mooncloth (95 hours) and the transmutes come from a fixed list in `src/core/crafts.js`, because the price feed doesn't have them. Transmutes may share one cooldown, which the order doesn't account for.
 - **Patch changes** compare three days after with three days before. They show timing, not proof of cause.
 
 The app keeps only the latest download of each house in its data folder and replaces it on every update.

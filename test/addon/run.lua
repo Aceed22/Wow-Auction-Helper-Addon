@@ -10,6 +10,7 @@ local function Widget(kind, parent)
 		local special = {
 			SetScript = function(self, name, fn) self.scripts[name] = fn end,
 			RegisterEvent = function(self, event) self.events[event] = true end,
+			RegisterUnitEvent = function(self, event) self.events[event] = true end,
 			CreateFontString = function(self) return Widget("text", self) end,
 			CreateTexture = function(self) return Widget("texture", self) end,
 			SetShown = function(self, on) self.shown = on end,
@@ -36,7 +37,22 @@ UIParent, GameTooltip = Widget("Frame"), Widget("Tooltip")
 UISpecialFrames, SlashCmdList = {}, {}
 local timers = {}
 C_Timer = { After = function(_, fn) table.insert(timers, fn) end }
-C_Item = { GetItemCount = function() return 7 end }
+local itemNames = { [13463] = "Dreamfoil", [13511] = "Flask" }
+C_Item = {
+	GetItemCount = function() return 7 end,
+	GetItemNameByID = function(id) return itemNames[id] end,
+	RequestLoadItemDataByID = function() end,
+	DoesItemExist = function() return true end,
+	GetItemID = function(location) return location.id end,
+}
+local vendorDeposit = nil
+C_AuctionHouse = {
+	CalculateCommodityDeposit = function(_, duration, quantity) return vendorDeposit and vendorDeposit * duration * quantity end,
+	CalculateItemDeposit = function() return 777 end,
+	PostCommodity = function() end,
+	PostItem = function() end,
+}
+AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT = "Auction expired: %s", "Auction cancelled: %s"
 local clock = 1798441200 + 3 * 3600
 GetServerTime = function() return clock end
 UnitGUID = function() return "Player-1-A" end
@@ -67,20 +83,25 @@ GetCursorPosition = function() return 510, 0 end
 GetInboxNumItems = function() return #inbox, #inbox end
 GetInboxHeaderInfo = function(i)
 	local m = inbox[i]
-	return nil, nil, "Auction House", "", m.money or 0, 0, (m.expires - clock) / 86400, m.items
+	return nil, nil, "Auction House", m.subject or "", m.money or 0, 0, (m.expires - clock) / 86400, m.items, true, false, false, m.canReply
 end
 GetInboxInvoiceInfo = function(i)
 	local m = inbox[i]
 	return m.kind, m.name, m.who, m.bid, m.bid, m.deposit or 0, m.cut or 0, 0, 0, 0, m.count, true
 end
+GetInboxItem = function(i, slot)
+	local m = inbox[i]
+	if m.subject and slot == 1 then return m.name, 13511, nil, m.count end
+end
 TakeInboxMoney = function() end
-hooksecurefunc = function(name, hook)
-	local original = _G[name]
-	_G[name] = function(...) original(...) hook(...) end
+hooksecurefunc = function(place, name, hook)
+	if type(place) == "string" then place, name, hook = _G, place, name end
+	local original = place[name]
+	place[name] = function(...) original(...) hook(...) end
 end
 
 local ns = {}
-for _, file in ipairs({ dataFile, addonDir .. "Core.lua", addonDir .. "Ledger.lua", addonDir .. "History.lua", addonDir .. "Window.lua" }) do
+for _, file in ipairs({ dataFile, addonDir .. "Core.lua", addonDir .. "Ledger.lua", addonDir .. "Deposits.lua", addonDir .. "Crafted.lua", addonDir .. "History.lua", addonDir .. "Results.lua", addonDir .. "Window.lua" }) do
 	assert(loadfile(file))("WowAuctionHelper", ns)
 end
 
@@ -163,6 +184,7 @@ ns.Refresh()
 Click("Aria")
 Expect(Shows("Bram"), "switches character")
 
+local prices = WowAuctionHelperData
 WowAuctionHelperData = nil
 ns.Refresh()
 Expect(Shows("No prices yet"), "explains missing prices")
@@ -252,6 +274,66 @@ WowAuctionHelperDB.characters.B = nil
 me.gold = nil
 Fire("PLAYER_MONEY")
 Expect(Shows("0c now, no change"), "draws a character with no gold")
+
+-- Deposits
+WowAuctionHelperData = prices
+local flask = prices.crafts[17636]
+flask.failed, flask.price, flask.cost = 2, 200000, 100000
+me.recipes, me.ledger, me.mail, me.crafts, inbox = { [17636] = 171 }, {}, {}, nil, {}
+Click("Crafts")
+Fire("AUCTION_HOUSE_SHOW")
+Expect(WowAuctionHelperDB.deposits == nil, "keeps no deposit while the item loads")
+vendorDeposit = 500
+Fire("NOTHING") -- the retry
+Expect(ns.Deposit(13511) == 1000, "reads the deposit for 24 hours")
+Expect(ns.CraftsFor(ns.playerID)[1].profit == 200000 * 0.95 - 100000 - 2000, "takes off deposits likely to be lost")
+C_AuctionHouse.PostCommodity({ id = 13511 }, 3, 10, 200000)
+Expect(ns.Deposit(13511) == 1500 and WowAuctionHelperDB.duration == 3, "remembers the deposit paid")
+C_AuctionHouse.PostItem({ id = 4 }, 1, 1, nil, 5)
+Expect(ns.Deposit(4) == 777, "remembers the deposit for gear")
+flask.cooldown = 95
+ns.Refresh()
+Expect(Shows("(95h)"), "shows a long cooldown")
+
+-- Results
+Click("Results")
+Expect(Shows("No crafts recorded"), "explains empty results")
+local function Craft(spell) Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", spell) end
+inbox = { { kind = "buyer", name = "Dreamfoil", bid = 30000, count = 30, items = 1, expires = clock + MONTH } }
+Fire("MAIL_INBOX_UPDATE") -- 30 at 10s each; a craft takes 20
+clock = clock + 60
+Craft(17636)
+Craft(17636)
+Craft(12345)
+Craft(HIDDEN)
+Expect(#me.crafts == 1 and me.crafts[1].count == 2, "keeps a run of crafts together")
+Expect(Shows("Not sold yet"), "lists crafts before they sell")
+clock = clock + 60
+local function Expired(subject, canReply) return { subject = subject, name = "Flask", count = 1, items = 1, canReply = canReply, expires = clock + MONTH } end
+inbox = { Expired("Auction expired: Flask"), Expired("Auction expired: Flask", true), Expired("Hello") }
+Fire("MAIL_INBOX_UPDATE")
+Expect(#me.ledger == 2 and me.ledger[2].total == 1500, "records the deposit an expired auction lost")
+C_AuctionHouse.PostCommodity({ id = 13511 }, 1, 1, 200000)
+Fire("MAIL_INBOX_UPDATE")
+Expect(#me.ledger == 2, "counts it once even when the deposit changes")
+WowAuctionHelperDB.characters.B = { name = "Bram", recipes = {}, ledger = {
+	{ t = clock - 9999, kind = "sale", name = "Flask", count = 1, total = 1, cut = 0 }, -- before any craft
+	{ t = clock, kind = "sale", name = "Flask", count = 1, total = 240000, cut = 12000 },
+} }
+ns.Refresh()
+local list, total = ns.ResultsFor(ns.playerID, 0)
+local row = list[1]
+Expect(#list == 1 and row.made == 2 and row.sold == 1 and row.crafts == 1, "matches a sale on another character")
+Expect(row.predicted == 200000 * 0.95 - 100000 - 3000, "keeps the prediction made when crafting")
+-- Two crafts used 30 bought at 10s, 10 at the going rate, and 2 vials at theirs.
+local materials = (30000 + 10 * 3801 + 2 * 489) / 2
+Expect(row.actual == 228000 - materials - 1500 and total.actual == row.actual, "works out the real profit")
+Expect(Shows("+" .. ns.Money(row.actual - row.predicted)), "shows the difference")
+for _, w in ipairs(widgets) do if w.row and Visible(w) then w.scripts.OnEnter(w) end end
+Expect(table.concat(GameTooltip.lines, "\n"):find("Received | 19g 00s, 22g 80s", 1, true), "tooltip compares each part")
+Expect(#ns.ResultsFor("B", 0) == 0, "shows results on the character that crafted")
+Click("Ledger")
+Expect(Shows("Unsold") and Shows("lost 15s 00c in deposits"), "shows lost deposits in the ledger")
 
 UnitGUID = function() return HIDDEN end
 Fire("PLAYER_LOGIN") -- a hidden id must not raise an error
