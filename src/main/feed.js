@@ -1,10 +1,12 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { buildMarket } from '../core/market.js';
-import { linkPatches, parsePatchNotes } from '../core/patches.js';
+import { linkPatches, mergePatches, parsePatchNotes } from '../core/patches.js';
 
 const API = 'https://umbralmarket.com/api/forever/v1';
 export const PATCH_NOTES_URL = 'https://worldofwarcraft.blizzard.com/en-us/news/24315281/';
+const NEWS = 'https://worldofwarcraft.blizzard.com/en-us/news';
+const MAX_PAGES = 6;
 
 const HOUR = 3600_000;
 const TIMEOUT = 60_000;
@@ -49,6 +51,39 @@ async function resource({ name, url, maxAge, check, cacheDir, fetch, force }) {
   }
 }
 
+/**
+ * Blizzard starts a new hotfix page now and then, and gives larger updates a page
+ * of their own. This finds those for Forever on the news page.
+ */
+export function findNotesPages(html) {
+  const links = html.matchAll(/\/news\/(\d+)\/([a-z0-9-]+)/g);
+  const ids = [...links].filter(([, , slug]) => /\bforever\b/.test(slug) && /\b(hotfixes|(update|patch|development)-notes)\b/.test(slug)).map(([, id]) => id);
+  return [...new Set(ids)].map((id) => `${NEWS}/${id}/`);
+}
+
+/** Reads every known notes page. Pages found once are remembered after they leave the news page. */
+async function loadNotes({ get, patchUrl, cacheDir, force }) {
+  const file = cacheDir && path.join(cacheDir, 'notes-pages.json');
+  let known = [];
+  try { known = JSON.parse(await readFile(file, 'utf8')).filter((u) => u.startsWith(`${NEWS}/`)); } catch { /* none yet */ }
+  const errors = [];
+  const fail = (err) => { errors.push(err.message); return null; };
+  const news = await get('news.json', NEWS, HOUR * 0.9, (d) => d.includes('/news/'), force).catch(fail);
+  if (news?.error) errors.push(news.error);
+  const others = [...new Set([...(news ? findNotesPages(news.data) : []), ...known])]
+    .filter((u) => pageId(u) !== pageId(patchUrl)).slice(0, MAX_PAGES);
+  if (file && others.some((u) => !known.includes(u))) {
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(file, JSON.stringify(others));
+  }
+  const pages = await Promise.all([patchUrl, ...others].map((url) => get(
+    url === patchUrl ? 'patch-notes.json' : `patch-notes-${pageId(url)}.json`, url, HOUR * 0.9, (d) => parsePatchNotes(d).length > 0, force).catch(fail)));
+  errors.push(...pages.filter((p) => p?.error).map((p) => p.error));
+  return { patches: mergePatches(pages.filter(Boolean).map((p) => parsePatchNotes(p.data))), error: errors[0] };
+}
+
+const pageId = (url) => url.match(/\/news\/(\d+)/)?.[1] ?? url;
+
 /** Loads prices, history, recipes and patch notes for one auction house. */
 export async function loadMarket(house, { cacheDir = null, fetch = globalThis.fetch, force = false, patchUrl = PATCH_NOTES_URL } = {}) {
   const id = houseId(house);
@@ -59,9 +94,8 @@ export async function loadMarket(house, { cacheDir = null, fetch = globalThis.fe
     get(`items-${house.region}-${id}.json`, `${API}/items?region=${house.region}&set=${house.set}&faction=${house.faction}`, HOUR * 0.9, (d) => Array.isArray(d.rows) && d.fields?.includes('mkt'), force),
     get(`history-${house.region}-${id}.json`, `${API}/history?region=${house.region}&house=${id}`, HOUR * 6, (d) => Array.isArray(d.days) && d.fields?.includes('mkt')),
     get('recipes.json', `${API}/recipes`, HOUR * 24, (d) => Array.isArray(d.recipes)),
-    // Prices are still useful without patch notes, so this one may fail outright.
-    get('patch-notes.json', patchUrl, HOUR * 3, (d) => parsePatchNotes(d).length > 0, force)
-      .catch((err) => ({ data: null, error: err.message })),
+    // Prices are still useful without patch notes, so this one reports errors instead of throwing.
+    loadNotes({ get, patchUrl, cacheDir, force }),
   ]);
 
   if (items.error) problems.push(`Couldn't update prices (${items.error}). Showing the last saved prices.`);
@@ -70,7 +104,7 @@ export async function loadMarket(house, { cacheDir = null, fetch = globalThis.fe
   if (notes.error) problems.push(`Couldn't update patch notes (${notes.error}).`);
 
   const market = buildMarket({ items: items.data, history: history.data, recipes: recipes.data });
-  if (notes.data) market.patches = linkPatches(parsePatchNotes(notes.data), [...market.items.values()]);
+  market.patches = linkPatches(notes.patches, [...market.items.values()]);
   return { market, problems };
 }
 

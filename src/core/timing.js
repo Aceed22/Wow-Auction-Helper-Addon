@@ -1,8 +1,12 @@
-import { DAY, mean, median } from './stats.js';
+import { DAY, median, quantile } from './stats.js';
 import { patchesFor } from './patches.js';
 
 const WINDOW = 14;
 const MIN_DAYS = 5;
+
+// Prices reached on roughly a quarter of recent days: good, but seen often enough to wait for.
+export const buyTarget = (prices) => (prices.length < MIN_DAYS ? null : Math.floor(quantile(prices, 0.25)));
+export const sellTarget = (prices) => (prices.length < MIN_DAYS ? null : Math.ceil(quantile(prices, 0.75)));
 
 /** Where `price` sits against a list of earlier daily prices. */
 export function rate(price, earlier) {
@@ -23,27 +27,53 @@ export function rate(price, earlier) {
 export function timing(market, item) {
   const from = market.today - WINDOW * DAY;
   const recent = item.series.filter((p) => p.day >= from);
-  const patch = patchesFor(market, item).filter((p) => p.day >= from && p.day < market.today).sort((a, b) => b.day - a.day)[0];
+  const patch = patchesFor(market, item).filter((p) => p.day >= from && p.day <= market.today).sort((a, b) => b.day - a.day)[0];
   const after = patch ? recent.filter((p) => p.day > patch.day) : recent;
   const settling = Boolean(patch) && after.length < MIN_DAYS;
   const used = settling ? recent : after;
-  return { ...rate(item.price, used.map((p) => p.price)), patchDate: patch?.date ?? null, settling };
+  const prices = used.map((p) => p.price);
+  return {
+    ...rate(item.price, prices), buyAt: buyTarget(prices), sellAt: sellTarget(prices),
+    from: used[0]?.day ?? null, patchDate: patch?.date ?? null, settling,
+  };
 }
 
 /**
- * How each weekday (UTC) compares with the week around it. Dividing by the
- * surrounding seven days removes the overall rise or fall in price.
+ * How often the buy and sell targets were met within a week, replayed over the
+ * house's own history: materials for buying, crafted items for selling.
  */
-export function weekdayPattern(series) {
-  const byDay = new Map(series.map((p) => [p.day, p.price]));
-  const buckets = Array.from({ length: 7 }, () => []);
-  for (const { day, price } of series) {
-    const week = [-3, -2, -1, 0, 1, 2, 3].map((n) => byDay.get(day + n * DAY));
-    if (week.some((p) => p == null)) continue;
-    buckets[new Date(day * 1000).getUTCDay()].push(price / mean(week) - 1);
+export function targetRecord(market, minSold = 5, ahead = 7) {
+  const replay = (ids, target, met) => {
+    let cases = 0;
+    let reached = 0;
+    for (const id of ids) {
+      const item = market.items.get(id);
+      if (!(item?.soldPerDay >= minSold)) continue;
+      const prices = new Map(item.series.map((p) => [p.day, p.price]));
+      for (const { day } of item.series) {
+        const earlier = span(prices, day - WINDOW * DAY, WINDOW);
+        const later = span(prices, day, ahead + 1);
+        if (earlier.length < WINDOW - 2 || later.length <= ahead) continue;
+        const goal = target(earlier);
+        cases++;
+        if (later.some((p) => met(p, goal))) reached++;
+      }
+    }
+    return { cases, reached: cases ? reached / cases : null };
+  };
+  return {
+    buy: replay(market.usedIn.keys(), buyTarget, (p, goal) => p <= goal),
+    sell: replay(market.madeBy.keys(), sellTarget, (p, goal) => p >= goal),
+  };
+}
+
+function span(prices, from, days) {
+  const out = [];
+  for (let n = 0; n < days; n++) {
+    const p = prices.get(from + n * DAY);
+    if (p != null) out.push(p);
   }
-  if (buckets.some((b) => b.length < 4)) return null;
-  return buckets.map((b) => median(b));
+  return out;
 }
 
 /**

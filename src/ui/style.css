@@ -15,7 +15,8 @@
 body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
 header, .bar { display: flex; align-items: center; gap: 10px; padding: 0 24px; background: var(--surface); }
 header { height: 54px; }
-.bar { padding-block: 9px; border-block: 1px solid var(--line); position: sticky; top: 0; z-index: 3; }
+:root { --bar: 54px; }
+.bar { height: var(--bar); white-space: nowrap; border-block: 1px solid var(--line); position: sticky; top: 0; z-index: 3; }
 nav { display: flex; gap: 4px; align-self: stretch; }
 nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--soft); padding: 0 12px; font-size: 15px; }
 nav button[aria-current] { color: var(--ink); border-color: var(--accent); font-weight: 600; }
@@ -38,14 +39,26 @@ h1 { font-size: 22px; line-height: 1.25; margin: 0; }
 h2 { font-size: 16px; margin: 0 0 10px; }
 p { margin: 0; max-width: 78ch; }
 .soft { color: var(--soft); }
+.small { font-size: 12px; }
 .filters { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 14px 0; }
 .filters label { display: flex; align-items: center; gap: 7px; }
 .filters input[type=number] { width: 76px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-top: 16px; }
-.table { padding: 0; overflow-x: auto; }
+.table { padding: 0; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 14px; text-align: right; white-space: nowrap; border-top: 1px solid var(--line); }
 thead th { border-top: 0; color: var(--soft); font-weight: 600; font-size: 13px; }
+/* Headings stay under the bar while a long table scrolls. The panel must not
+   set overflow, or they would stick to the panel instead of the window. */
+thead th { position: sticky; top: var(--bar); z-index: 2; background: var(--surface); box-shadow: 0 1px var(--line); }
+.scroll thead th { top: 0; }
+.table > table:first-child thead th:first-child { border-top-left-radius: 8px; }
+.table > table:first-child thead th:last-child { border-top-right-radius: 8px; }
+@media (max-width: 1120px) {
+  th, td { padding-inline: 7px; font-size: 13px; }
+  td:first-child, td.text { white-space: normal; }
+  main { padding-inline: 14px; }
+}
 th:first-child, td:first-child, .text { text-align: left; }
 th button { border: 0; padding: 0; background: none; font-weight: 600; color: inherit; }
 th button:hover:not(:disabled) { background: none; color: var(--ink); }
@@ -84,6 +97,10 @@ tbody tr:hover { background: var(--hover); }
 .patchlist ul { margin: 4px 0 0; padding-left: 20px; }
 .badge { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--patch); color: #191919; font-weight: 700; font-size: 12px; margin-right: 7px; }
 .moves { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 8px; }
+.patchbanner { max-width: none; margin-bottom: 16px; padding: 9px 14px; border-left: 3px solid var(--patch); background: var(--surface); }
 .empty { padding: 40px 0; }
 .loading { opacity: .5; }
 @media (forced-colors: active) { nav button[aria-current] { border-color: Highlight; } }
+.options { display: grid; gap: 10px; }
+.options label { display: flex; align-items: center; gap: 7px; }
+.options input[type=number] { width: 76px; }
