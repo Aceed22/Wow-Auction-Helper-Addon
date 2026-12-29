@@ -1,7 +1,7 @@
 import { DAY, mean } from './stats.js';
 
 // Sections whose lines name items without changing supply, demand or recipes.
-const IGNORED = new Set(['Classes', 'Dungeons and Raids', 'Dungeons', 'Raids', 'Player versus Player', 'Holidays', 'Races']);
+const IGNORED = new Set(['classes', 'dungeons and raids', 'dungeons', 'raids', 'player versus player', 'holidays', 'races']);
 
 // Lines about a whole kind of material rather than named items.
 const GROUPS = [
@@ -24,15 +24,43 @@ function toText(html) {
     .trim();
 }
 
-/** Parses Blizzard's rolling hotfix page into [{ day, date, notes: [{ section, text }] }]. */
+/**
+ * Parses a Blizzard notes page into [{ day, date, notes: [{ section, text }] }].
+ * Hotfix pages have one entry per dated heading. A page without those, such as
+ * the notes for a content update, becomes one entry on the day it was published.
+ */
 export function parsePatchNotes(html) {
   const heading = /<p>\s*<strong>\s*(?:<span[^>]*>)?\s*([A-Z][a-z]+ \d{1,2}, 20\d\d)\s*(?:<\/span>)?\s*<\/strong>\s*<\/p>/g;
   const marks = [...html.matchAll(heading)];
+  if (!marks.length) return wholePage(html);
   return marks.map((m, i) => {
     const start = m.index + m[0].length;
     const body = html.slice(start, marks[i + 1]?.index ?? endOfArticle(html, start));
     return { date: m[1], day: Date.parse(`${m[1]} UTC`) / 1000, notes: parseNotes(body) };
   });
+}
+
+function wholePage(html) {
+  const published = html.match(/"datePublished":\s*"(\d{4}-\d\d-\d\d)/)?.[1];
+  const start = html.indexOf('<section');
+  if (!published || start === -1) return [];
+  const notes = parseNotes(html.slice(start, endOfArticle(html, start)));
+  if (!notes.length) return [];
+  const day = Date.parse(`${published}T00:00Z`) / 1000;
+  const date = new Date(day * 1000).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+  return [{ date, day, notes }];
+}
+
+/** Joins the entries of several pages, newest first, keeping one entry per day. */
+export function mergePatches(lists) {
+  const days = new Map();
+  for (const p of lists.flat()) {
+    const same = days.get(p.day);
+    if (!same) { days.set(p.day, { ...p, notes: [...p.notes] }); continue; }
+    const known = new Set(same.notes.map((n) => n.text));
+    same.notes.push(...p.notes.filter((n) => !known.has(n.text)));
+  }
+  return [...days.values()].sort((a, b) => b.day - a.day);
 }
 
 function endOfArticle(html, from) {
@@ -45,7 +73,7 @@ function parseNotes(body) {
   let section = '';
   // Each <li> is read up to the next list tag, so a parent line such as
   // "Alchemy" is not glued to the first change listed under it.
-  for (const [, title, line] of body.matchAll(/<p>\s*<strong>([\s\S]*?)<\/strong>\s*<\/p>|<li[^>]*>([\s\S]*?)(?=<\/?(?:li|ul|ol)\b)/g)) {
+  for (const [, , title, line] of body.matchAll(/<(p|h[2-4])\b[^>]*>\s*<strong>([\s\S]*?)<\/strong>\s*<\/\1>|<li[^>]*>([\s\S]*?)(?=<\/?(?:li|ul|ol)\b)/g)) {
     if (title !== undefined) { section = toText(title); continue; }
     if (/^\s*<strong>[^<]*<\/strong>\s*$/.test(line)) continue;
     const text = toText(line);
@@ -65,7 +93,7 @@ export function linkPatches(patches, items) {
   return patches.map((p) => ({
     ...p,
     notes: p.notes
-      .filter((n) => !IGNORED.has(n.section))
+      .filter((n) => !IGNORED.has(n.section.toLowerCase()))
       .map((n) => ({
         ...n,
         items: findNames(n.text, names, longest),
@@ -75,10 +103,19 @@ export function linkPatches(patches, items) {
   })).filter((p) => p.notes.length);
 }
 
+// A capitalised word in front usually means a longer name: "Spectral Iron Ore"
+// is not Iron Ore. These words can start a line without being part of a name.
+const OPENERS = /^(the|an?|all|both|each|every|and|or|now|no|some|players?|fixed|added|removed|changed|reduced|increased|decreased|lowered|raised|corrected|doubled|halved|reverted|disabled|restored|renamed)$/i;
+
+function insideLongerName(before) {
+  return /^[A-Z][\w'-]*$/.test(before ?? '') && !OPENERS.test(before);
+}
+
 function findNames(text, names, longest) {
   const words = text.split(' ');
   const found = new Set();
   for (let i = 0; i < words.length; i++) {
+    if (insideLongerName(words[i - 1])) continue;
     for (let len = Math.min(longest, words.length - i); len > 0; len--) {
       const phrase = words.slice(i, i + len).join(' ').replace(/^[("]+|[)".,;:!]+$/g, '');
       const id = names.get(phrase);
@@ -88,7 +125,7 @@ function findNames(text, names, longest) {
   return [...found];
 }
 
-const inGroup = (item, key) => GROUPS.find((g) => g.key === key).match(item);
+export const inGroup = (item, key) => GROUPS.find((g) => g.key === key).match(item);
 const touches = (note, item) => note.items.includes(item.id) || note.groups.some((g) => inGroup(item, g));
 
 /** Patch notes that bear on an item directly or through a material it is made from. */

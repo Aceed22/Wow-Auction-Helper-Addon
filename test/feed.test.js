@@ -16,8 +16,9 @@ const answers = {
   recipes: { recipes: [], professions: {} },
 };
 const server = (down = []) => async (url) => {
-  const key = Object.keys(answers).find((k) => url.includes(`/v1/${k}`)) ?? 'notes';
+  const key = Object.keys(answers).find((k) => url.includes(`/v1/${k}`)) ?? (url.endsWith('/en-us/news') ? 'news' : 'notes');
   if (down.includes(key)) return new Response('no', { status: 503 });
+  if (key === 'news') return new Response('<a href="/news/24315281/wow-forever-hotfixes-december-18-2026">');
   return new Response(key === 'notes' ? html : JSON.stringify(answers[key]));
 };
 

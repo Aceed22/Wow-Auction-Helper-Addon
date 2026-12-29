@@ -1,15 +1,15 @@
 import { el, percent } from './dom.js';
 import { priceChart } from './chart.js';
+import { alertsScreen } from './alerts.js';
 import { formatMoney as money } from '../core/money.js';
 
 const $ = (id) => document.getElementById(id);
-const TABS = { crafts: 'Crafts', materials: 'Materials', watch: 'Watchlist', patches: 'Patch notes', addon: 'In-game addon' };
+const TABS = { crafts: 'Crafts', materials: 'Materials', watch: 'Watchlist', alerts: 'Alerts', patches: 'Patch notes', addon: 'In-game addon' };
 const ADVICE = {
   both: 'Buy, craft and sell now', buy: 'Buy materials now', sell: 'Sell any you have now', wait: 'Wait for a better price',
   loss: 'Not worth crafting', unknown: 'Too little history',
 };
 const STATE = { low: 'Low', normal: 'Normal', high: 'High', unknown: 'Too little history' };
-const HOUR = 3600_000;
 const PAGE = 100;
 
 let settings;
@@ -20,7 +20,7 @@ let loadCount = 0;
 // Crafts with a cooldown are ordered by what they earn for each day of it.
 const PER_DAY = { profit: 'dailyProfit', targetProfit: 'dailyTargetProfit' };
 const filter = { profession: '', minSold: 5, profitable: true, state: '', knownBy: null };
-const sort = { crafts: ['profit', -1], materials: ['soldPerDay', -1], watch: ['name', 1] };
+const sort = { crafts: ['profit', -1], materials: ['soldPerDay', -1], watch: ['name', 1], warnings: ['weight', -1] };
 
 const signed = (v) => el('span', { class: v > 0 ? 'up' : v < 0 ? 'down' : null }, money(v));
 const hours = (h) => (h < 1 ? `${Math.round(h * 60)} min` : `${h} h`);
@@ -82,7 +82,7 @@ async function render() {
   }, name)));
   if (!data) return;
   if (openItem != null) return renderItem(openItem);
-  $('view').replaceChildren(...{ crafts, materials, watch, patches, addon }[tab]());
+  $('view').replaceChildren(...['crafts', 'materials', 'watch'].includes(tab) ? patchBanner() : [], ...{ crafts, materials, watch, alerts, patches, addon }[tab]());
 }
 
 function check(label, key, onchange) {
@@ -99,7 +99,7 @@ function crafts() {
   const names = Object.entries(data.professions).filter(([key]) => data.crafts.some((c) => c.profession === key));
   const columns = [
     ['name', 'Craft', (c) => [itemLink(c.productId, c.name), c.cooldown && el('div', { class: 'soft small' }, `${hours(c.cooldown)} cooldown`)]],
-    ['advice', 'What to do', (c) => ADVICE[c.advice], 'text'],
+    ['advice', 'What to do', (c) => [ADVICE[c.advice], fallingMaterial(c)], 'text'],
     ['cost', 'Materials now', (c) => money(c.cost)],
     ['buyAt', 'Buy at', (c) => money(c.buyAt)],
     ['price', 'Sells for', (c) => money(c.price)],
@@ -182,10 +182,91 @@ function watch() {
   return [el('h1', {}, 'Watchlist'), holder];
 }
 
+const alerts = () => alertsScreen({
+  list: data.alerts, rules: settings.alerts, hasTray, itemLink, knowsRecipes: data.addon.characters.length > 0,
+  change: async (change) => {
+    settings = await window.api.settings({ alerts: change });
+    data.alerts = await window.api.alerts();
+    if (tab === 'alerts' && openItem == null) render();
+  },
+});
+
+// ---------- patch warnings ----------
+
+const KIND = {
+  recipe: (w) => (w.share == null ? `Needs ${w.dir < 0 ? 'fewer' : 'more'} materials` : `Costs about ${Math.round(Math.abs(w.share) * 100)}% ${w.dir < 0 ? 'less' : 'more'} to make`),
+  supply: (w) => (w.dir < 0 ? 'Easier to get' : 'Harder to get'),
+  material: (w) => `Cheaper ${w.through}`,
+};
+const expected = (w) => (w.dir < 0 ? 'Likely to fall' : 'May rise');
+function whatToDo(w) {
+  if (w.dir < 0) return w.done ? 'Already fell, wait to buy' : 'Sell now, wait to buy';
+  return w.done ? 'Already rose' : 'Buy soon if you need it';
+}
+
+/** Items the person watches, crafts, or needs for a craft one of their characters knows. */
+function myItems() {
+  const spells = new Set(data.addon.characters.flatMap((c) => c.recipes));
+  const mine = new Set(settings.watch);
+  for (const c of data.crafts) if (spells.has(c.spell)) [c.productId, ...c.materials.map((m) => m.id)].forEach((id) => mine.add(id));
+  return mine;
+}
+
+/** One line on the price screens while a patch may still be moving prices. */
+function patchBanner() {
+  const patch = data.warnings.find((p) => p.items.some((i) => !i.done));
+  if (!patch) return [];
+  const mine = myItems();
+  const yours = patch.items.filter((i) => mine.has(i.id)).length;
+  const count = yours || patch.items.length;
+  return [el('p', { class: 'patchbanner' }, `The ${patch.date} patch may move the price of ${count} ${count === 1 ? 'item' : 'items'}${yours ? ' you craft, use or watch' : ''}. `,
+    el('button', { type: 'button', onclick: () => { tab = 'patches'; render(); scrollTo(0, 0); } }, 'See which'))];
+}
+
+/** Buying today is poor advice when a patch has just made the material easier to get. */
+function fallingMaterial(craft) {
+  if (craft.advice !== 'buy' && craft.advice !== 'both') return null;
+  const falling = new Set(data.warnings.flatMap((p) => p.items).filter((i) => i.dir < 0 && !i.done).map((i) => i.id));
+  const material = craft.materials.find((m) => falling.has(m.id));
+  return material && el('div', { class: 'soft' }, `${material.name} may get cheaper after the patch`);
+}
+
+function recordText() {
+  const { down, up } = data.warningRecord;
+  const say = ({ cases, right, patches: n }, what) => cases >= 5 && `${Math.round((right / cases) * 100)}% of expected ${what} came true (${cases} prices, ${n} ${n === 1 ? 'patch' : 'patches'})`;
+  const parts = [say(down, 'falls'), say(up, 'rises')].filter(Boolean);
+  return parts.length ? `In this auction house so far, compared with the rest of the market three days later: ${parts.join('; ')}.` : '';
+}
+
+function warningPanels() {
+  const intro = el('p', { class: 'soft' }, `Prices usually move within a day or two of a patch, so act early. ${recordText()}`);
+  if (!data.warnings.length) return [el('section', { class: 'panel' }, el('h2', {}, 'No patch is moving prices right now'), el('p', {}, 'When Blizzard posts a change that should move prices, the affected items are listed here for five days.'), intro)];
+  const mine = myItems();
+  const columns = [
+    ['name', 'Item', (w) => [itemLink(w.id, w.name), mine.has(w.id) && el('span', { class: 'soft' }, ' (yours)')]],
+    ['dir', 'Expected', expected, 'text'],
+    ['kind', 'Why', (w) => el('span', { title: w.note }, KIND[w.kind](w)), 'text'],
+    ['todo', 'What to do', (w) => w.todo, 'text'],
+    ['before', 'Before patch', (w) => money(w.before)],
+    ['price', 'Now', (w) => money(w.price)],
+    ['moved', 'Change', (w) => percent(w.moved)],
+    ['soldPerDay', 'Sold per day', (w) => perDay(w.soldPerDay)],
+  ];
+  return [intro, ...data.warnings.map((p) => {
+    const holder = el('div');
+    // Your own items first, then the biggest markets.
+    const rows = p.items.map((w) => ({ ...w, todo: whatToDo(w), weight: (mine.has(w.id) ? 1e15 : 0) + w.before * w.soldPerDay }));
+    fill(holder, 'warnings', columns, rows, '', 15);
+    return el('section', { class: 'panel table' }, el('h2', { style: 'padding: 16px 18px 0' }, `What the ${p.date} patch may do to prices`), holder);
+  })];
+}
+
 function patches() {
   if (!data.patches.length) return [el('h1', {}, 'Patch notes'), el('p', { class: 'empty soft' }, 'No patch notes are loaded. Press Refresh to try again.')];
   return [
     el('h1', {}, 'Patch notes that touch items'),
+    ...warningPanels(),
+    el('h2', { style: 'margin-top: 28px' }, 'All patches'),
     el('p', { class: 'soft' }, 'Changes compare the three days after a patch with the three days before. Other things may have moved a price at the same time.'),
     ...data.patches.map((p) => {
       const moved = p.items.filter((i) => i.change != null).slice(0, 8);
@@ -282,6 +363,7 @@ function verdict(item) {
     unknown: ['Not enough history to judge', 'This item needs at least five days of prices.'],
   }[item.state];
   const out = [el('p', { class: 'verdict' }, lines[0]), el('p', {}, lines[1])];
+  for (const w of item.warnings) out.push(el('p', {}, el('strong', {}, `${expected(w)} after the ${w.date} patch. `), `${KIND[w.kind](w)}. ${whatToDo(w)}.`));
   if (item.settling) out.push(el('p', {}, `The ${item.patchDate} patch affected this item and prices may still be settling, so treat this with care.`));
   else if (item.patchDate && item.state !== 'unknown') out.push(el('p', { class: 'soft' }, `Only days since the ${item.patchDate} patch are counted.`));
   if (record?.cases >= 100 && item.state !== 'normal') {
@@ -382,6 +464,7 @@ async function toggleWatch(id) {
   const has = settings.watch.includes(id);
   settings = await window.api.settings({ watch: has ? settings.watch.filter((w) => w !== id) : [...settings.watch, id] });
   data.watch = await window.api.watch();
+  data.alerts = await window.api.alerts();
   render();
 }
 
@@ -415,14 +498,22 @@ for (const key of ['region', 'set', 'faction']) {
   });
 }
 
-const { settings: saved, rulesets } = await window.api.start();
+const { settings: saved, rulesets, hasTray, open } = await window.api.start();
 settings = saved;
 $('set').append(...Object.entries(rulesets).map(([key, name]) => el('option', { value: key }, name)));
 for (const key of ['region', 'set', 'faction']) $(key).value = settings[key];
+const openFromAlert = (item) => {
+  if (item != null && item !== 'patches') { showItem(item); return; }
+  tab = item ?? 'alerts';
+  openItem = null;
+  render();
+};
+if (open) { tab = open.item === 'patches' ? 'patches' : 'alerts'; openItem = open.item === 'patches' ? null : open.item; }
 await render();
 await load();
 setInterval(showAge, 60_000);
-setInterval(() => load(), HOUR);
+window.api.onUpdated(() => load());
+window.api.onOpen(openFromAlert);
 // Coming back from the game is when new recipes may have been saved.
 window.addEventListener('focus', async () => {
   if (!data) return;
