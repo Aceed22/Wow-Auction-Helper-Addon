@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createAlerts } from './alerts.js';
 import { houseId, loadHourly, loadMarket, RULESETS } from './feed.js';
 import { findGame, guessGame, installAddon, isInstalled, readCharacters, writePrices } from './addon.js';
+import { announcePatches } from './patch-notice.js';
 import { cleanSettings, readSettings, writeSettings } from './settings.js';
 import { itemView, overview, watchView } from '../core/views.js';
 
@@ -42,6 +43,7 @@ async function loadHouse({ force = false } = {}) {
   const view = overview(market, wanted.faction);
   crafts = view.crafts;
   const addon = await syncAddon(view, wanted);
+  announcePatches(view.warnings, { dataDir, notify: alerts.notify }).catch((err) => console.error('Patch notification failed:', err.message));
   return { ...view, problems: [...result.problems, ...addon.problems], watch: watchView(market, settings.watch), addon, alerts: await checkAlerts() };
 }
 
@@ -132,7 +134,7 @@ handle('alerts', () => checkAlerts(true));
 handle('test-alert', () => alerts.notify({ title: 'Price alerts are working', body: 'You will see a message like this when a price reaches its target.' }));
 handle('hourly', (id) => loadHourly(settings, Number(id), fetch));
 
-/** Brings the window forward. A notification passes what to show: an item's id, or null for the Alerts screen. */
+/** Brings the window forward. A notification passes what to show: an item's id, 'patches', or null for the Alerts screen. */
 function openWindow(show) {
   if (win) {
     if (win.isMinimized()) win.restore();

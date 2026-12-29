@@ -27,7 +27,7 @@ export function rate(price, earlier) {
 export function timing(market, item) {
   const from = market.today - WINDOW * DAY;
   const recent = item.series.filter((p) => p.day >= from);
-  const patch = patchesFor(market, item).filter((p) => p.day >= from && p.day < market.today).sort((a, b) => b.day - a.day)[0];
+  const patch = patchesFor(market, item).filter((p) => p.day >= from && p.day <= market.today).sort((a, b) => b.day - a.day)[0];
   const after = patch ? recent.filter((p) => p.day > patch.day) : recent;
   const settling = Boolean(patch) && after.length < MIN_DAYS;
   const used = settling ? recent : after;
