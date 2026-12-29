@@ -1,4 +1,4 @@
--- The window: one row per known recipe, with when to buy and when to sell.
+-- The window and its Crafts tab: one row per known recipe, with when to buy and when to sell.
 local _, ns = ...
 
 local WIDTH, ROW = 640, 24
@@ -14,8 +14,11 @@ local COLUMNS = {
 local window, shownID
 local profitableOnly = true
 local rows = {}
+local tab = 1 -- 1 is Crafts, the rest are ns.history
+local RANGES = { { "Last 7 days", 7 }, { "Last 30 days", 30 }, { "All time" } }
+local range = 2
 
-local function Text(parent, font, column, y)
+function ns.Text(parent, font, column, y)
 	local text = parent:CreateFontString(nil, "OVERLAY", font)
 	text:SetPoint("TOPLEFT", column.x, y)
 	text:SetWidth(column.width)
@@ -61,7 +64,7 @@ local function CreateRow(index)
 	button:SetPoint("TOPLEFT", 0, -(index - 1) * ROW)
 	button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 	button.cells = {}
-	for i, column in ipairs(COLUMNS) do button.cells[i] = Text(button, "GameFontHighlightSmall", column, -6) end
+	for i, column in ipairs(COLUMNS) do button.cells[i] = ns.Text(button, "GameFontHighlightSmall", column, -6) end
 	button:SetScript("OnEnter", ShowTooltip)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	return button
@@ -103,8 +106,7 @@ local function Message(list, unpriced)
 	end
 end
 
-local function Refresh()
-	if not window or not window:IsShown() then return end
+local function RefreshCrafts()
 	local list, unpriced = ns.CraftsFor(shownID, profitableOnly)
 	for i, row in ipairs(list) do
 		rows[i] = rows[i] or CreateRow(i)
@@ -113,12 +115,6 @@ local function Refresh()
 	end
 	for i = #list + 1, #rows do rows[i]:Hide() end
 	window.content:SetHeight(math.max(1, #list * ROW))
-	window.message:SetText(Message(list, unpriced) or "")
-
-	local who = WowAuctionHelperDB.characters[shownID]
-	window.character:SetText(who and who.name or "No character")
-	window.character:SetEnabled(#ns.Characters() > 1)
-
 	local data = WowAuctionHelperData
 	local footer = {}
 	if data then
@@ -129,12 +125,52 @@ local function Refresh()
 			footer[#footer + 1] = GREY .. unpriced .. " more known recipes have no price here, such as enchants and items that can't be sold.|r"
 		end
 	end
-	window.footer:SetText(table.concat(footer, "\n"))
+	return Message(list, unpriced), table.concat(footer, "\n")
+end
+
+-- The characters the button steps through. Ledger and Gold can also show everyone together.
+local function Choices()
+	local list = ns.Characters(tab > 1)
+	if tab > 1 and #list > 1 then list[#list + 1] = { id = ns.ALL, name = "All characters" } end
+	return list
+end
+
+local function Refresh()
+	if not window or not window:IsShown() then return end
+	local choices, chosen = Choices(), nil
+	for _, who in ipairs(choices) do
+		if who.id == shownID then chosen = who end
+	end
+	if not chosen then
+		for _, who in ipairs(choices) do
+			if who.id == ns.playerID then chosen = who end
+		end
+		chosen = chosen or choices[1]
+		shownID = chosen and chosen.id
+	end
+	window.character:SetText(chosen and chosen.name or "No character")
+	window.character:SetEnabled(#choices > 1)
+	for i, pane in ipairs(window.panes) do
+		pane:SetShown(i == tab)
+		window.tabs[i]:SetEnabled(i ~= tab)
+	end
+	window.range:SetShown(tab > 1)
+	window.range:SetText(RANGES[range][1])
+
+	local message, footer
+	if tab == 1 then
+		message, footer = RefreshCrafts()
+	else
+		local days = RANGES[range][2]
+		message, footer = ns.history[tab - 1].Refresh(shownID, days and GetServerTime() - days * 86400 or 0)
+	end
+	window.message:SetText(message or "")
+	window.footer:SetText(footer)
 end
 ns.Refresh = Refresh
 
 local function NextCharacter()
-	local list = ns.Characters()
+	local list = Choices()
 	for i, who in ipairs(list) do
 		if who.id == shownID then
 			shownID = list[i % #list + 1].id
@@ -142,6 +178,45 @@ local function NextCharacter()
 		end
 	end
 	Refresh()
+end
+
+-- A scrolling area between the column titles and the footer. Returns the frame to put rows in.
+function ns.ScrollList(pane)
+	local scroll = CreateFrame("ScrollFrame", nil, pane, "UIPanelScrollFrameTemplate")
+	scroll:SetPoint("TOPLEFT", 12, -78)
+	scroll:SetPoint("BOTTOMRIGHT", -34, 44)
+	local content = CreateFrame("Frame", nil, scroll)
+	content:SetSize(WIDTH - 50, 1)
+	scroll:SetScrollChild(content)
+	return content
+end
+
+local function CreateTabs()
+	window.panes, window.tabs = {}, {}
+	local names = { "Crafts" }
+	for _, view in ipairs(ns.history) do names[#names + 1] = view.name end
+	for i, name in ipairs(names) do
+		local pane = CreateFrame("Frame", nil, window)
+		pane:SetAllPoints()
+		window.panes[i] = pane
+		local button = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+		button:SetSize(76, 22)
+		button:SetPoint("TOPRIGHT", -14 - (#names - i) * 78, -32)
+		button:SetText(name)
+		button:SetScript("OnClick", function()
+			tab = i
+			Refresh()
+		end)
+		window.tabs[i] = button
+		if i > 1 then ns.history[i - 1].Create(pane) end
+	end
+	window.range = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+	window.range:SetSize(120, 22)
+	window.range:SetPoint("TOPLEFT", 200, -32)
+	window.range:SetScript("OnClick", function()
+		range = range % #RANGES + 1
+		Refresh()
+	end)
 end
 
 local function CreateWindow()
@@ -167,7 +242,9 @@ local function CreateWindow()
 	window.character:SetPoint("TOPLEFT", 14, -32)
 	window.character:SetScript("OnClick", NextCharacter)
 
-	local check = CreateFrame("CheckButton", nil, window, "UICheckButtonTemplate")
+	CreateTabs()
+	local crafts = window.panes[1]
+	local check = CreateFrame("CheckButton", nil, crafts, "UICheckButtonTemplate")
 	check:SetSize(24, 24)
 	check:SetPoint("TOPLEFT", 206, -31)
 	check:SetChecked(profitableOnly)
@@ -175,21 +252,16 @@ local function CreateWindow()
 		profitableOnly = self:GetChecked() and true or false
 		Refresh()
 	end)
-	local label = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	local label = crafts:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	label:SetPoint("LEFT", check, "RIGHT", 2, 0)
 	label:SetText("Only worth crafting")
 
-	local head = CreateFrame("Frame", nil, window)
+	local head = CreateFrame("Frame", nil, crafts)
 	head:SetPoint("TOPLEFT", 12, -58)
 	head:SetSize(WIDTH - 50, 18)
-	for _, column in ipairs(COLUMNS) do Text(head, "GameFontNormalSmall", column, -2):SetText(column.title) end
+	for _, column in ipairs(COLUMNS) do ns.Text(head, "GameFontNormalSmall", column, -2):SetText(column.title) end
 
-	local scroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
-	scroll:SetPoint("TOPLEFT", 12, -78)
-	scroll:SetPoint("BOTTOMRIGHT", -34, 44)
-	window.content = CreateFrame("Frame", nil, scroll)
-	window.content:SetSize(WIDTH - 50, 1)
-	scroll:SetScrollChild(window.content)
+	window.content = ns.ScrollList(crafts)
 
 	window.message = window:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	window.message:SetPoint("CENTER", 0, 10)

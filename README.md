@@ -7,7 +7,7 @@ A desktop app for World of Warcraft: Forever that shows what auction items cost 
 - **Item pages:** price history with patch dates marked, and the full material cost.
 - **Patch notes:** Blizzard's hotfixes that mention items, with the price change around each one.
 - **Watchlist:** the items you care about in one place.
-- **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes.
+- **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes, plus a ledger of your auction purchases and sales and a graph of your gold.
 
 ## Run it
 
@@ -25,6 +25,12 @@ Every push also builds a Windows installer. Open the latest run under Actions an
 Open **In-game addon** in the app and press **Install addon**. Restart the game, then on each character open every profession window once so the addon can read your recipes. Type `/wah` to open it.
 
 Addons can't go online, so the app writes prices into the addon's folder and the addon saves your recipes for the app. Both happen on `/reload` or when you log out: type `/reload` to see newer prices, or to make new recipes appear in the app.
+
+The **Ledger** tab lists what you bought and sold, read from your auction mail. An auction is added when you open a mailbox with its mail in it, so open your mail with the addon on before collecting. A sale is added when its gold arrives, not at the "sale pending" mail. Deposits, including those lost on expired auctions, aren't counted.
+
+The **Gold** tab graphs each character's gold, or all of them together, from the first login with the addon on. It keeps one amount per hour, and one per day after 90 days.
+
+Both can only cover the time since the addon was installed, because the game keeps no history to read. Deleting the addon's file in `WTF/Account/.../SavedVariables` deletes them.
 
 Enchants and items that can't be sold have no price, so they aren't listed.
 

@@ -3,14 +3,19 @@ local addonDir, dataFile = arg[1], arg[2]
 
 -- Any method on a stand-in widget works; the few that matter remember their values.
 local widgets = {}
-local function Widget(kind)
-	local w = { kind = kind, scripts = {}, events = {}, shown = true }
+local function Widget(kind, parent)
+	local w = { kind = kind, parent = parent, scripts = {}, events = {}, shown = true }
 	table.insert(widgets, w)
 	return setmetatable(w, { __index = function(_, method)
 		local special = {
 			SetScript = function(self, name, fn) self.scripts[name] = fn end,
 			RegisterEvent = function(self, event) self.events[event] = true end,
-			CreateFontString = function() return Widget("text") end,
+			CreateFontString = function(self) return Widget("text", self) end,
+			CreateTexture = function(self) return Widget("texture", self) end,
+			SetShown = function(self, on) self.shown = on end,
+			SetSize = function(self, width, height) self.width, self.height = width, height end,
+			GetEffectiveScale = function() return 1 end,
+			GetLeft = function() return 0 end,
 			SetText = function(self, text) self.text = text end,
 			Show = function(self) self.shown = true end,
 			Hide = function(self) self.shown = false end,
@@ -26,13 +31,14 @@ local function Widget(kind)
 	end })
 end
 
-CreateFrame = function(kind) return Widget(kind) end
+CreateFrame = function(kind, _, parent) return Widget(kind, parent) end
 UIParent, GameTooltip = Widget("Frame"), Widget("Tooltip")
 UISpecialFrames, SlashCmdList = {}, {}
 local timers = {}
 C_Timer = { After = function(_, fn) table.insert(timers, fn) end }
 C_Item = { GetItemCount = function() return 7 end }
-GetServerTime = function() return 1798441200 + 3 * 3600 end
+local clock = 1798441200 + 3 * 3600
+GetServerTime = function() return clock end
 UnitGUID = function() return "Player-1-A" end
 UnitName = function() return "Aria" end
 UnitFactionGroup = function() return "Alliance", "Alliance" end
@@ -54,8 +60,27 @@ C_TradeSkillUI = {
 	GetProfessionInfoByRecipeID = function() return { professionID = 171 } end,
 }
 
+local money, inbox = 1000000, {}
+date = os.date
+GetMoney = function() return money end
+GetCursorPosition = function() return 510, 0 end
+GetInboxNumItems = function() return #inbox, #inbox end
+GetInboxHeaderInfo = function(i)
+	local m = inbox[i]
+	return nil, nil, "Auction House", "", m.money or 0, 0, (m.expires - clock) / 86400, m.items
+end
+GetInboxInvoiceInfo = function(i)
+	local m = inbox[i]
+	return m.kind, m.name, m.who, m.bid, m.bid, m.deposit or 0, m.cut or 0, 0, 0, 0, m.count, true
+end
+TakeInboxMoney = function() end
+hooksecurefunc = function(name, hook)
+	local original = _G[name]
+	_G[name] = function(...) original(...) hook(...) end
+end
+
 local ns = {}
-for _, file in ipairs({ dataFile, addonDir .. "Core.lua", addonDir .. "Window.lua" }) do
+for _, file in ipairs({ dataFile, addonDir .. "Core.lua", addonDir .. "Ledger.lua", addonDir .. "History.lua", addonDir .. "Window.lua" }) do
 	assert(loadfile(file))("WowAuctionHelper", ns)
 end
 
@@ -67,13 +92,27 @@ local function Fire(event, ...)
 	timers = {}
 	for _, fn in ipairs(due) do fn() end
 end
+local function Visible(w)
+	while w do
+		if not w.shown then return false end
+		w = w.parent
+	end
+	return true
+end
 local function Shows(text)
 	for _, w in ipairs(widgets) do
-		if w.shown and type(w.text) == "string" and w.text:find(text, 1, true) then return true end
+		if Visible(w) and type(w.text) == "string" and w.text:find(text, 1, true) then return true end
 	end
 	return false
 end
 local function Expect(ok, what) if not ok then error("failed: " .. what, 2) end end
+
+local function Click(text)
+	for _, w in ipairs(widgets) do
+		if w.text == text and w.scripts.OnClick and Visible(w) then return w.scripts.OnClick(w) end
+	end
+	error("no button says " .. text, 2)
+end
 
 Fire("ADDON_LOADED", "SomethingElse")
 Expect(WowAuctionHelperDB == nil, "ignores other addons")
@@ -121,12 +160,98 @@ WowAuctionHelperDB.characters.B = { name = "Bram", faction = "Alliance", recipes
 Expect(#ns.Characters() == 1, "hides characters without recipes")
 WowAuctionHelperDB.characters.B.recipes[17636] = 171
 ns.Refresh()
-for _, w in ipairs(widgets) do if w.text == "Aria" then w.scripts.OnClick(w) end end
+Click("Aria")
 Expect(Shows("Bram"), "switches character")
 
 WowAuctionHelperData = nil
 ns.Refresh()
 Expect(Shows("No prices yet"), "explains missing prices")
+
+-- Ledger
+local MONTH = 30 * 86400
+local function Sale(price, arrived)
+	return { kind = "seller", name = "Flask", who = "Buyer", bid = price, deposit = 100, cut = price * 0.05, money = price * 0.95 + 100, count = 1, expires = arrived + MONTH }
+end
+Click("Bram") -- back to the character playing
+Click("Ledger")
+Expect(Shows("Nothing recorded for this period"), "explains the empty ledger")
+Expect(me.ledger == nil, "records nothing without mail")
+local bought = { kind = "buyer", name = "Dreamfoil", who = "Seller", bid = 740000, count = 20, items = 1, expires = clock + MONTH }
+local unloaded = { kind = "buyer", bid = 5, count = 1, items = 1, expires = clock + MONTH }
+inbox = { bought, Sale(200000, clock), Sale(200000, clock), { kind = "seller_temp_invoice", name = "Flask", bid = 1, count = 1, expires = clock + MONTH }, { items = 1, expires = clock + MONTH }, unloaded }
+Fire("MAIL_INBOX_UPDATE")
+Expect(#me.ledger == 3, "records auctions only, keeping identical sales apart")
+unloaded.name = "Late"
+Fire("NOTHING")
+Expect(#me.ledger == 4 and me.ledger[4].name == "Late", "looks again for details that load late")
+table.remove(inbox)
+Fire("MAIL_INBOX_UPDATE")
+Expect(#me.ledger == 4, "counts each mail once")
+Expect(Shows("Spent 74g 00s, earned 38g 00s"), "adds up both sides, without returned deposits")
+Expect(Shows("Bought") and Shows("3g 70s") and Shows("+19g 00s"), "lists each trade")
+
+-- The inbox is briefly empty when it opens, and the countdown can lag.
+local full = inbox
+inbox = {}
+clock = clock + 600
+Fire("MAIL_INBOX_UPDATE")
+inbox = full
+for _, m in ipairs(inbox) do m.expires = m.expires + 500 end
+Fire("MAIL_INBOX_UPDATE")
+Expect(#me.ledger == 4, "recognises the same mail on a later visit")
+
+-- Collect one sale, then an identical one arrives.
+TakeInboxMoney(2)
+table.remove(inbox, 2)
+Fire("MAIL_INBOX_UPDATE")
+Expect(#me.ledger == 4, "collecting adds nothing")
+clock = clock + 60
+table.insert(inbox, Sale(200000, clock))
+Fire("MAIL_INBOX_UPDATE")
+Expect(#me.ledger == 5, "counts an identical sale that arrives later")
+bought.items, bought.expires = nil, clock + 3 * 86400
+Fire("MAIL_INBOX_UPDATE")
+Expect(#me.ledger == 5, "ignores an emptied mail that now expires sooner")
+
+-- Gold
+Click("Gold")
+Expect(Shows("No gold recorded yet"), "explains the empty graph")
+Fire("PLAYER_ENTERING_WORLD")
+Fire("PLAYER_MONEY")
+Expect(#me.gold == 1, "stores an amount only when it changes")
+money, clock = 1500000, clock + 2 * 86400
+Fire("PLAYER_MONEY")
+money, clock = 1200000, clock + 60
+Fire("PLAYER_MONEY")
+Expect(#me.gold == 2 and me.gold[2].copper == 1200000, "keeps the last amount of each hour")
+Expect(Shows("120g 00s now, ") and Shows("+20g 00s"), "shows the amount and the change")
+for _, w in ipairs(widgets) do
+	if w.kind == "texture" and Visible(w) and w.width then
+		Expect(w.width >= 0 and w.width <= 510 and w.height >= 0 and w.height <= 270, "draws inside the graph")
+	end
+	if w.kind == "Frame" and w.width == 510 then
+		w.scripts.OnEnter(w)
+		w.scripts.OnUpdate(w)
+	end
+end
+Expect(GameTooltip.lines[1] == "120g 00s", "names the amount under the cursor")
+WowAuctionHelperDB.characters.B.gold = { { t = clock - 86400, copper = 50000 } }
+ns.Refresh()
+Click("Aria")
+Click("Bram")
+Expect(Shows("All characters") and Shows("125g 00s now"), "adds characters together")
+Click("Crafts")
+Expect(Shows("Aria") and not Shows("125g"), "crafts go back to one character")
+
+for i = 1, 48 do table.insert(me.gold, i, { t = clock - 200 * 86400 + i * 3600, copper = i }) end
+Fire("PLAYER_ENTERING_WORLD")
+Expect(#me.gold <= 6, "thins out old gold records")
+money, clock = 0, clock + 90000
+Click("Gold")
+WowAuctionHelperDB.characters.B = nil
+me.gold = nil
+Fire("PLAYER_MONEY")
+Expect(Shows("0c now, no change"), "draws a character with no gold")
 
 UnitGUID = function() return HIDDEN end
 Fire("PLAYER_LOGIN") -- a hidden id must not raise an error

@@ -202,7 +202,7 @@ function addon() {
   };
   return [
     el('h1', {}, 'In-game addon'),
-    el('p', { class: 'soft' }, 'Shows the recipes your characters know in the game, with when to buy the materials and when to sell the result.'),
+    el('p', { class: 'soft' }, 'Shows the recipes your characters know in the game, with when to buy the materials and when to sell the result. It also keeps a ledger of your auction purchases and sales, and a graph of your gold.'),
     el('section', { class: 'panel' },
       el('h2', {}, installed ? 'Installed' : 'Not installed yet'),
       installed && el('p', {}, `In ${gameDir}. This app updates its prices whenever it refreshes.`),
