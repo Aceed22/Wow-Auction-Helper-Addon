@@ -7,6 +7,7 @@ A desktop app for World of Warcraft: Forever that shows what auction items cost 
 - **Item pages:** price history with patch dates marked, and the full material cost.
 - **Patch notes:** Blizzard's hotfixes that mention items, with the price change around each one.
 - **Watchlist:** the items you care about in one place.
+- **Price alerts:** a notification when a material drops to its buy price or a craft reaches its sell price.
 - **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes, plus a ledger of your auction purchases and sales and a graph of your gold.
 
 ## Run it
@@ -33,6 +34,16 @@ The **Gold** tab graphs each character's gold, or all of them together, from the
 Both can only cover the time since the addon was installed, because the game keeps no history to read. Deleting the addon's file in `WTF/Account/.../SavedVariables` deletes them.
 
 Enchants and items that can't be sold have no price, so they aren't listed.
+
+## Price alerts
+
+The **Alerts** screen shows what is at its target now and lets you choose what to be told about: items on your watchlist, and recipes your characters know along with their main materials.
+
+- By default a recipe must make at least 1 gold at its targets, and sell at least 5 a day. Watched items always count.
+- The app checks every 15 minutes, though the prices only change about once an hour. Alerts found together share one notification.
+- A price is announced once. It can be announced again after moving 5% away from its target, or after a day off it.
+- Items a patch has just affected stay quiet until they have five days of new prices. Prices more than three hours old don't trigger alerts.
+- Closing the window leaves the app checking from its icon near the clock. Quit from that icon, or turn this off on the Alerts screen. On a Mac, use Quit as usual.
 
 ## How the numbers work
 
