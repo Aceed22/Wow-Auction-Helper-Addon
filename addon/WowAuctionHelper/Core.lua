@@ -85,6 +85,7 @@ function ns.CraftsFor(id, profitableOnly)
 			local keep = craft.makes * (1 - data.cut)
 			local lost = ns.LostDeposits(craft)
 			local row = {
+				recipeID = recipeID,
 				craft = craft,
 				profit = craft.price * keep - craft.cost - lost,
 				targetProfit = craft.sellAt * keep - craft.buyAt - lost,

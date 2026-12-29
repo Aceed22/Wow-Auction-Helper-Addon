@@ -8,7 +8,7 @@ A desktop app for World of Warcraft: Forever that shows what auction items cost 
 - **Patch notes:** which prices a new patch is likely to move and what to do about it, with a desktop notification while the app is running. Below that, Blizzard's past hotfixes that mention items, with the price change around each one.
 - **Watchlist:** the items you care about in one place.
 - **Price alerts:** a notification when a material drops to its buy price or a craft reaches its sell price.
-- **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes, plus a ledger of your auction purchases and sales, a graph of your gold, and what each craft really earned.
+- **In-game addon:** the same buy and sell advice inside the game, for each character's own recipes, plus a shopping list for what you plan to craft, a ledger of your auction purchases and sales, a graph of your gold, and what each craft really earned.
 
 ## Run it
 
@@ -26,6 +26,8 @@ Every push also builds a Windows installer. Open the latest run under Actions an
 Open **In-game addon** in the app and press **Install addon**. Restart the game, then on each character open every profession window once so the addon can read your recipes. Type `/wah` to open it.
 
 Addons can't go online, so the app writes prices into the addon's folder and the addon saves your recipes for the app. Both happen on `/reload` or when you log out: type `/reload` to see newer prices, or to make new recipes appear in the app.
+
+The **Shopping** tab adds up the materials for what you plan to craft. On the Crafts tab, click a recipe to add one, right-click to take one off, and hold Shift for five; you can also type a number on the Shopping tab. It takes off what is in your bags, bank and mailbox, and shows how many are left to buy and the most to pay for each, which is the same buy target as everywhere else. Each craft you make comes off the list. Materials you buy are counted straight away for stackable goods; anything else is counted once you open your mailbox.
 
 The **Ledger** tab lists what you bought and sold, read from your auction mail. An auction is added when you open a mailbox with its mail in it, so open your mail with the addon on before collecting. A sale is added when its gold arrives, not at the "sale pending" mail. Expired and cancelled auctions show the deposit you lost.
 
