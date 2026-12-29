@@ -35,6 +35,8 @@ local function StartCharacter()
 	ns.playerID = id
 end
 
+function ns.Character() return character end
+
 -- Reads the open profession. Each recipe is stored with its profession so that
 -- dropping a profession can forget its recipes.
 local function ScanProfession()
@@ -101,10 +103,13 @@ function ns.CraftsFor(id, profitableOnly)
 	return list, unpriced
 end
 
-function ns.Characters()
+-- Characters worth offering: those with recipes, or for the ledger and gold those with any record.
+function ns.Characters(forHistory)
 	local list = {}
 	for id, who in pairs(WowAuctionHelperDB.characters) do
-		if id == ns.playerID or next(who.recipes) then list[#list + 1] = { id = id, name = who.name } end
+		local has = next(who.recipes)
+		if forHistory then has = who.gold or who.ledger end
+		if id == ns.playerID or has then list[#list + 1] = { id = id, name = who.name } end
 	end
 	table.sort(list, function(a, b)
 		if a.name ~= b.name then return a.name < b.name end

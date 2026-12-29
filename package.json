@@ -1,7 +1,7 @@
 {
   "name": "wow-auction-helper",
   "productName": "WoW Auction Helper",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Auction prices, craft profits and patch dates for World of Warcraft: Forever",
   "author": "Aceed22",
   "private": true,
