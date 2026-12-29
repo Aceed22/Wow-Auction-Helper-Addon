@@ -24,6 +24,7 @@ export function buildMarket({ items, history, recipes, patches = [] }) {
       price: row[col.mkt],
       listed: row[col.qty],
       soldPerDay: row[col.sold_per_day],
+      saleRate: row[col.sale_rate],
       series: [],
     });
   }
@@ -50,6 +51,7 @@ export function buildMarket({ items, history, recipes, patches = [] }) {
   return {
     ts: items.ts, today, items: byId, recipes: recipeList,
     professions: recipes.professions, madeBy, usedIn, patches,
+    deposits: new Map(), // item -> deposit for one, read in the game by the addon
   };
 }
 

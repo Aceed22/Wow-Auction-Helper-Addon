@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadHourly, loadMarket, RULESETS } from './feed.js';
-import { findGame, guessGame, installAddon, isInstalled, readCharacters, writePrices } from './addon.js';
+import { findGame, guessGame, installAddon, isInstalled, readCharacters, readDeposits, writePrices } from './addon.js';
 import { cleanSettings, readSettings, writeSettings } from './settings.js';
 import { itemView, overview, watchView } from '../core/views.js';
 
@@ -24,6 +24,8 @@ async function load({ force = false } = {}) {
   // A slower load for a house the person has since switched away from is dropped.
   if (wanted.region !== settings.region || wanted.set !== settings.set || wanted.faction !== settings.faction) return null;
   market = result.market;
+  // If the addon's file can't be read, syncAddon below says so.
+  if (wanted.gameDir) market.deposits = await readDeposits(wanted.gameDir).catch(() => new Map());
   const view = overview(market, wanted.faction);
   const addon = await syncAddon(view, wanted);
   return { ...view, problems: [...result.problems, ...addon.problems], watch: watchView(market, settings.watch), addon };

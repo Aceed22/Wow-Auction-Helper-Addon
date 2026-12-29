@@ -5,7 +5,7 @@ import { DAY } from '../src/core/stats.js';
 import { formatMoney } from '../src/core/money.js';
 import { changeAround, linkPatches, parsePatchNotes, patchesFor } from '../src/core/patches.js';
 import { buyTarget, rate, sellTarget, targetRecord, timing, trackRecord } from '../src/core/timing.js';
-import { priceCraft, rankCrafts, saleCut } from '../src/core/crafts.js';
+import { failedListings, priceCraft, rankCrafts, saleCut } from '../src/core/crafts.js';
 import { flat, makeMarket, TODAY } from './helpers.js';
 
 const html = readFileSync(new URL('./fixtures/hotfixes.html', import.meta.url), 'utf8');
@@ -84,6 +84,26 @@ test('a craft is costed after the auction house cut', () => {
   const c = priceCraft(market, recipe, saleCut('alliance'));
   assert.deepEqual([c.cost, c.revenue, c.profit], [650, 950, 300]);
   assert.equal(priceCraft(market, recipe, saleCut('neutral')).profit, 200);
+});
+
+test('deposits lost on failed listings come off the profit', () => {
+  const market = makeMarket({ Flask: { id: 1, prices: flat(1000), now: 1000 }, Herb: { id: 2, prices: flat(30), now: 30 }, Vial: { id: 3, prices: flat(50), now: 50 } }, [recipe]);
+  market.items.get(1).saleRate = 0.25; // three listings expire for each that sells
+  assert.equal(priceCraft(market, recipe, 0.05).profit, 300);
+  market.deposits.set(1, 10);
+  const c = priceCraft(market, recipe, 0.05);
+  assert.deepEqual([c.lostDeposits, c.profit, c.usualProfit, c.targetProfit], [30, 270, 270, 270]);
+  assert.deepEqual([failedListings(1), failedListings(null), Math.round(failedListings(0))], [0, 1, 19]);
+});
+
+test('a craft with a cooldown is ranked by its profit per day', () => {
+  const things = { Cloth: { id: 1, prices: flat(1000), now: 1000 }, Shirt: { id: 2, prices: flat(500), now: 500 }, Felt: { id: 3, prices: flat(50), now: 50 } };
+  const mooncloth = { ...recipe, spell: 18560, product: 1, reagents: [[3, 1]] };
+  const shirt = { ...recipe, spell: 5, product: 2, reagents: [[3, 1]] };
+  const [first, second] = rankCrafts(makeMarket(things, [mooncloth, shirt]), 0.05);
+  assert.deepEqual([first.spell, second.spell, second.profit], [5, 18560, 900]);
+  assert.equal(second.dailyProfit, 900 / (95 / 24));
+  assert.equal(first.dailyProfit, first.profit);
 });
 
 test('a craft with a missing or short material has no profit figure', () => {

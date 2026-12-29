@@ -16,6 +16,12 @@ local function ReadInvoice(index)
 	local _, _, _, _, money, _, daysLeft, items = GetInboxHeaderInfo(index)
 	local kind, name, who, bid, _, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(index)
 	kind, name, bid, money, daysLeft = Readable(kind), Readable(name), Readable(bid), Readable(money), Readable(daysLeft)
+	local lost = ns.ReadUnsold(index)
+	if lost ~= nil then
+		if not lost or not daysLeft then return false end
+		-- What the deposit was can change between visits, so it isn't part of what identifies the mail.
+		return lost, table.concat({ lost.kind, lost.name, lost.count }, "|"), GetServerTime() + daysLeft * DAY
+	end
 	-- "seller_temp_invoice" only announces a sale. Its money comes in a second mail.
 	if kind ~= "buyer" and kind ~= "seller" then return nil end
 	money, items = money or 0, Readable(items) or 0
@@ -164,15 +170,17 @@ local function Chosen(id)
 	return list
 end
 
--- Purchases and sales since a time, newest first, with what was spent and earned.
+-- Everything since a time, newest first, with what was spent, earned and lost in deposits.
 function ns.LedgerFor(id, since)
-	local list, spent, earned = {}, 0, 0
+	local list, spent, earned, lost = {}, 0, 0, 0
 	for _, who in ipairs(Chosen(id)) do
 		for order, entry in ipairs(who.ledger or {}) do
 			if entry.t >= since then
 				list[#list + 1] = { entry = entry, owner = who.name or "", order = order }
 				if entry.kind == "sale" then
 					earned = earned + entry.total - (entry.cut or 0)
+				elseif entry.kind == "unsold" then
+					lost = lost + entry.total
 				else
 					spent = spent + entry.total
 				end
@@ -184,7 +192,7 @@ function ns.LedgerFor(id, since)
 		if a.owner ~= b.owner then return a.owner < b.owner end
 		return a.order > b.order
 	end)
-	return list, spent, earned
+	return list, spent, earned, lost
 end
 
 -- Gold at evenly spaced times: { from, to, [1..count] = copper or nil before anything was recorded }.
