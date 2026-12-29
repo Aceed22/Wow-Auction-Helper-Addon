@@ -11,4 +11,5 @@ Data.lua
 Core.lua
 Ledger.lua
 History.lua
+Shopping.lua
 Window.lua

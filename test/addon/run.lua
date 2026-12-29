@@ -10,6 +10,9 @@ local function Widget(kind, parent)
 		local special = {
 			SetScript = function(self, name, fn) self.scripts[name] = fn end,
 			RegisterEvent = function(self, event) self.events[event] = true end,
+			RegisterUnitEvent = function(self, event) self.events[event] = true end,
+			GetText = function(self) return tostring(self.text or "") end,
+			ClearFocus = function(self) self.scripts.OnEditFocusLost(self) end,
 			CreateFontString = function(self) return Widget("text", self) end,
 			CreateTexture = function(self) return Widget("texture", self) end,
 			SetShown = function(self, on) self.shown = on end,
@@ -36,7 +39,12 @@ UIParent, GameTooltip = Widget("Frame"), Widget("Tooltip")
 UISpecialFrames, SlashCmdList = {}, {}
 local timers = {}
 C_Timer = { After = function(_, fn) table.insert(timers, fn) end }
-C_Item = { GetItemCount = function() return 7 end }
+local bags = {}
+C_Item = { GetItemCount = function(id) return bags[id] or 7 end }
+local shift = false
+IsShiftKeyDown = function() return shift end
+MailFrame = Widget("Frame")
+C_AuctionHouse = { ConfirmCommoditiesPurchase = function() end }
 local clock = 1798441200 + 3 * 3600
 GetServerTime = function() return clock end
 UnitGUID = function() return "Player-1-A" end
@@ -67,20 +75,25 @@ GetCursorPosition = function() return 510, 0 end
 GetInboxNumItems = function() return #inbox, #inbox end
 GetInboxHeaderInfo = function(i)
 	local m = inbox[i]
-	return nil, nil, "Auction House", "", m.money or 0, 0, (m.expires - clock) / 86400, m.items
+	return nil, nil, "Auction House", "", m.money or 0, m.owed or 0, (m.expires - clock) / 86400, m.items
 end
 GetInboxInvoiceInfo = function(i)
 	local m = inbox[i]
 	return m.kind, m.name, m.who, m.bid, m.bid, m.deposit or 0, m.cut or 0, 0, 0, 0, m.count, true
 end
 TakeInboxMoney = function() end
-hooksecurefunc = function(name, hook)
-	local original = _G[name]
-	_G[name] = function(...) original(...) hook(...) end
+GetInboxItem = function(i, slot)
+	local m = inbox[i]
+	if slot == 1 and m.item then return m.name, m.item, "", m.count end
+end
+hooksecurefunc = function(from, name, hook)
+	if type(from) == "string" then from, name, hook = _G, from, name end
+	local original = from[name]
+	from[name] = function(...) original(...) hook(...) end
 end
 
 local ns = {}
-for _, file in ipairs({ dataFile, addonDir .. "Core.lua", addonDir .. "Ledger.lua", addonDir .. "History.lua", addonDir .. "Window.lua" }) do
+for _, file in ipairs({ dataFile, addonDir .. "Core.lua", addonDir .. "Ledger.lua", addonDir .. "History.lua", addonDir .. "Shopping.lua", addonDir .. "Window.lua" }) do
 	assert(loadfile(file))("WowAuctionHelper", ns)
 end
 
@@ -163,6 +176,7 @@ ns.Refresh()
 Click("Aria")
 Expect(Shows("Bram"), "switches character")
 
+local prices = WowAuctionHelperData
 WowAuctionHelperData = nil
 ns.Refresh()
 Expect(Shows("No prices yet"), "explains missing prices")
@@ -252,6 +266,95 @@ WowAuctionHelperDB.characters.B = nil
 me.gold = nil
 Fire("PLAYER_MONEY")
 Expect(Shows("0c now, no change"), "draws a character with no gold")
+
+-- Shopping list
+Click("Crafts")
+inbox, money = {}, 1
+WowAuctionHelperData = prices
+WowAuctionHelperData.crafts[17636].cost = 165100
+prices.crafts[2] = { name = "Dreamfoil bundle", product = 8925, makes = 2, cost = 100, buyAt = 90, price = 80, sellAt = 90, sold = 1, materials = { { id = 13463, count = 5, price = 3801, buyAt = 3700 } } }
+bags = { [13463] = 7, [8925] = 0 }
+me.faction = "Alliance"
+Click("Shopping")
+Expect(Shows("Nothing to craft yet") and not Shows("Clear list"), "explains the empty list")
+Click("Crafts")
+local flask
+for _, w in ipairs(widgets) do if w.row and w.row.recipeID == 17636 and Visible(w) then flask = w end end
+flask.scripts.OnClick(flask, "LeftButton")
+shift = true
+flask.scripts.OnClick(flask, "LeftButton")
+shift = false
+flask.scripts.OnClick(flask, "RightButton")
+Expect(me.plan[17636].count == 5 and Shows("5 x|r Flask"), "clicking a craft changes how many are planned")
+Click("Shopping")
+Expect(Shows("7 / 100") and Shows("37s 00c") and Shows("34g 41s"), "shows what is left to buy and the most to pay")
+Expect(Shows("0 / 5") and Shows("4s 89c"), "uses the price now when there is no target")
+ns.SetPlanned("Player-1-A", 2, 2)
+Expect(Shows("7 / 110") and Shows("4 / 5"), "adds up shared materials and counts what the list makes")
+ns.SetPlanned("Player-1-A", 2, 0)
+
+local box
+for _, w in ipairs(widgets) do if w.kind == "EditBox" and Visible(w) then box = w end end
+box.scripts.OnEditFocusGained(box)
+box.text = "3"
+ns.Refresh()
+Expect(box.text == "3", "leaves the box alone while typing")
+box.scripts.OnEnterPressed(box)
+Expect(me.plan[17636].count == 3 and Shows("7 / 60"), "takes a typed number")
+box.scripts.OnEditFocusGained(box)
+box.text = ""
+box.scripts.OnEnterPressed(box)
+Expect(me.plan[17636].count == 3, "keeps the number when the box is left empty")
+box.scripts.OnEditFocusGained(box)
+box.text = "9"
+box.scripts.OnEscapePressed(box)
+Expect(me.plan[17636].count == 3, "Escape undoes typing")
+
+C_AuctionHouse.ConfirmCommoditiesPurchase(13463, 20)
+Fire("COMMODITY_PURCHASE_FAILED")
+Fire("COMMODITY_PURCHASE_SUCCEEDED")
+Expect(Shows("7 / 60"), "ignores a failed purchase")
+C_AuctionHouse.ConfirmCommoditiesPurchase(13463, 20)
+Fire("COMMODITY_PURCHASE_SUCCEEDED")
+Expect(Shows("27 / 60"), "counts a purchase before it is collected")
+inbox = { { name = "Dreamfoil", item = 13463, count = 20, items = 1, expires = clock + MONTH }, { name = "Dreamfoil", item = 13463, count = 5, items = 1, owed = 100, expires = clock + MONTH } }
+Fire("MAIL_INBOX_UPDATE")
+Expect(Shows("27 / 60"), "counts the same purchase once when its mail arrives, and not mail to be paid for")
+inbox, bags[13463] = {}, 27
+Fire("MAIL_INBOX_UPDATE")
+Fire("BAG_UPDATE_DELAYED")
+Expect(Shows("27 / 60"), "counts it once after collecting")
+Fire("MAIL_CLOSED")
+me.inMail = { [13463] = 4 }
+MailFrame.shown = false
+Fire("MAIL_INBOX_UPDATE")
+ns.Refresh()
+Expect(Shows("31 / 60"), "doesn't trust an inbox that is still loading")
+MailFrame.shown = true
+Fire("MAIL_INBOX_UPDATE")
+Expect(Shows("27 / 60"), "clears what is no longer in the mailbox")
+
+Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "", HIDDEN)
+Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "", 17636)
+Expect(me.plan[17636].count == 2 and Shows("27 / 40"), "crafting one takes it off the list")
+bags = { [13463] = 40, [8925] = 2 }
+ns.Refresh()
+Expect(Shows("You have everything"), "says when there is nothing left to buy")
+for _, w in ipairs(widgets) do if w.row and w.row.uses and Visible(w) then w.scripts.OnEnter(w) end end
+Expect(table.concat(GameTooltip.lines, "\n"):find("In your bags and bank | ", 1, true), "tooltip says where materials are")
+
+local flaskPrice = prices.crafts[17636]
+prices.crafts[17636] = nil
+ns.Refresh()
+Expect(Shows("No price right now") and Shows('Flask of "Distilled"') and Shows("Materials are missing"), "keeps a planned craft that has no price")
+prices.crafts[17636] = flaskPrice
+WowAuctionHelperData = nil
+ns.Refresh()
+Expect(Shows("No prices yet"), "explains missing prices on the shopping list")
+WowAuctionHelperData = prices
+ns.Refresh()
+Click("Clear list")
+Expect(me.plan == nil and Shows("Nothing to craft yet"), "clears the list")
 
 UnitGUID = function() return HIDDEN end
 Fire("PLAYER_LOGIN") -- a hidden id must not raise an error
