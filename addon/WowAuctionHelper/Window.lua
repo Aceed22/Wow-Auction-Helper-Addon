@@ -18,6 +18,9 @@ local tab = 1 -- 1 is Crafts, the rest are ns.history
 local RANGES = { { "Last 7 days", 7 }, { "Last 30 days", 30 }, { "All time" } }
 local range = 2
 
+ns.NO_PRICES = "No prices yet. Open the WoW Auction Helper desktop app, let it update, then type /reload."
+ns.WRONG_HOUSE = RED .. "These prices are for the other faction. Change the auction house in the desktop app.|r"
+
 function ns.Text(parent, font, column, y)
 	local text = parent:CreateFontString(nil, "OVERLAY", font)
 	text:SetPoint("TOPLEFT", column.x, y)
@@ -55,7 +58,18 @@ local function ShowTooltip(button)
 	GameTooltip:AddDoubleLine("Sell at or above", ns.Money(craft.sellAt) .. " each", 0.9, 0.9, 0.9, 1, 1, 1)
 	if craft.makes > 1 then GameTooltip:AddDoubleLine("Makes", craft.makes, 0.9, 0.9, 0.9, 1, 1, 1) end
 	GameTooltip:AddDoubleLine("Sold per day (estimate)", craft.sold, 0.9, 0.9, 0.9, 1, 1, 1)
+	local planned = ns.Planned(shownID, row.recipeID)
+	GameTooltip:AddLine(" ")
+	if planned > 0 then GameTooltip:AddDoubleLine("On your shopping list", planned, 0.9, 0.9, 0.9, 1, 1, 1) end
+	GameTooltip:AddLine("Click to add one to your shopping list, right-click to take one off. Hold Shift for five.", 0.25, 0.75, 0.25, true)
 	GameTooltip:Show()
+end
+
+local function ChangePlan(button, mouse)
+	local id = button.row.recipeID
+	local change = (mouse == "RightButton" and -1 or 1) * (IsShiftKeyDown() and 5 or 1)
+	ns.SetPlanned(shownID, id, ns.Planned(shownID, id) + change)
+	ShowTooltip(button)
 end
 
 local function CreateRow(index)
@@ -65,6 +79,8 @@ local function CreateRow(index)
 	button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 	button.cells = {}
 	for i, column in ipairs(COLUMNS) do button.cells[i] = ns.Text(button, "GameFontHighlightSmall", column, -6) end
+	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	button:SetScript("OnClick", ChangePlan)
 	button:SetScript("OnEnter", ShowTooltip)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	return button
@@ -73,7 +89,8 @@ end
 local function FillRow(button, row)
 	local craft = row.craft
 	button.row = row
-	button.cells[1]:SetText(craft.name)
+	local planned = ns.Planned(shownID, row.recipeID)
+	button.cells[1]:SetText(planned > 0 and ("%s%d x|r %s"):format(GREEN, planned, craft.name) or craft.name)
 	if row.worthIt then
 		button.cells[2]:SetText(row.buyNow and GREEN .. "Buy now, " .. ns.Money(craft.cost) .. "|r" or "Wait for " .. ns.Money(craft.buyAt))
 	else
@@ -92,9 +109,14 @@ local function Age(seconds)
 	return math.floor(hours / 24) .. " days ago"
 end
 
+function ns.PriceNote()
+	local data = WowAuctionHelperData
+	return ("%s prices from %s. Type /reload to load newer ones. Data by Umbral Market, umbralmarket.com/forever"):format(data.house, Age(GetServerTime() - data.updated))
+end
+
 local function Message(list, unpriced)
 	if not WowAuctionHelperData then
-		return "No prices yet. Open the WoW Auction Helper desktop app, let it update, then type /reload."
+		return ns.NO_PRICES
 	end
 	local who = WowAuctionHelperDB.characters[shownID]
 	if not who or not next(who.recipes) then
@@ -118,9 +140,9 @@ local function RefreshCrafts()
 	local data = WowAuctionHelperData
 	local footer = {}
 	if data then
-		footer[1] = ("%s prices from %s. Type /reload to load newer ones. Data by Umbral Market, umbralmarket.com/forever"):format(data.house, Age(GetServerTime() - data.updated))
+		footer[1] = ns.PriceNote()
 		if ns.WrongHouse(shownID) then
-			footer[#footer + 1] = RED .. "These prices are for the other faction. Change the auction house in the desktop app.|r"
+			footer[#footer + 1] = ns.WRONG_HOUSE
 		elseif unpriced > 0 then
 			footer[#footer + 1] = GREY .. unpriced .. " more known recipes have no price here, such as enchants and items that can't be sold.|r"
 		end
@@ -128,10 +150,14 @@ local function RefreshCrafts()
 	return Message(list, unpriced), table.concat(footer, "\n")
 end
 
+-- Whether the open tab shows the past (Ledger, Gold) and so has a time range.
+local function ShowsHistory() return tab > 1 and not ns.history[tab - 1].current end
+
 -- The characters the button steps through. Ledger and Gold can also show everyone together.
 local function Choices()
-	local list = ns.Characters(tab > 1)
-	if tab > 1 and #list > 1 then list[#list + 1] = { id = ns.ALL, name = "All characters" } end
+	local history = ShowsHistory()
+	local list = ns.Characters(history)
+	if history and #list > 1 then list[#list + 1] = { id = ns.ALL, name = "All characters" } end
 	return list
 end
 
@@ -154,7 +180,7 @@ local function Refresh()
 		pane:SetShown(i == tab)
 		window.tabs[i]:SetEnabled(i ~= tab)
 	end
-	window.range:SetShown(tab > 1)
+	window.range:SetShown(ShowsHistory())
 	window.range:SetText(RANGES[range][1])
 
 	local message, footer
@@ -181,9 +207,9 @@ local function NextCharacter()
 end
 
 -- A scrolling area between the column titles and the footer. Returns the frame to put rows in.
-function ns.ScrollList(pane)
+function ns.ScrollList(pane, top)
 	local scroll = CreateFrame("ScrollFrame", nil, pane, "UIPanelScrollFrameTemplate")
-	scroll:SetPoint("TOPLEFT", 12, -78)
+	scroll:SetPoint("TOPLEFT", 12, top or -78)
 	scroll:SetPoint("BOTTOMRIGHT", -34, 44)
 	local content = CreateFrame("Frame", nil, scroll)
 	content:SetSize(WIDTH - 50, 1)
@@ -211,8 +237,8 @@ local function CreateTabs()
 		if i > 1 then ns.history[i - 1].Create(pane) end
 	end
 	window.range = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-	window.range:SetSize(120, 22)
-	window.range:SetPoint("TOPLEFT", 200, -32)
+	window.range:SetSize(110, 22)
+	window.range:SetPoint("TOPLEFT", 150, -32)
 	window.range:SetScript("OnClick", function()
 		range = range % #RANGES + 1
 		Refresh()
@@ -238,7 +264,7 @@ local function CreateWindow()
 	title:SetText(ns.title)
 
 	window.character = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-	window.character:SetSize(180, 22)
+	window.character:SetSize(130, 22)
 	window.character:SetPoint("TOPLEFT", 14, -32)
 	window.character:SetScript("OnClick", NextCharacter)
 
@@ -246,7 +272,7 @@ local function CreateWindow()
 	local crafts = window.panes[1]
 	local check = CreateFrame("CheckButton", nil, crafts, "UICheckButtonTemplate")
 	check:SetSize(24, 24)
-	check:SetPoint("TOPLEFT", 206, -31)
+	check:SetPoint("TOPLEFT", 156, -31)
 	check:SetChecked(profitableOnly)
 	check:SetScript("OnClick", function(self)
 		profitableOnly = self:GetChecked() and true or false
